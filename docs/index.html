@@ -58,6 +58,12 @@
     font-weight: 600; cursor: pointer;
   }
   .upload-btn:hover { background: var(--line); }
+  .clipboard-btn {
+    padding: 12px 20px; border-radius: 10px; margin: 0 10px 14px 0;
+    background: var(--accent); border: 1px solid var(--accent); color: #fff;
+    font-size: 1rem; font-weight: 700;
+  }
+  .clipboard-btn:hover { background: var(--accent-dark); }
   .visually-hidden {
     position: absolute; width: 1px; height: 1px; overflow: hidden;
     clip: rect(0 0 0 0); white-space: nowrap;
@@ -102,6 +108,7 @@
 
   <section class="card">
     <label for="report">1. Plak hier uw volledige ARVIS DIAGNOSE RAPPORT</label>
+    <button type="button" id="clipboardBtn" class="clipboard-btn">📋 Plak vanaf klembord &amp; Analyseer</button>
     <label class="upload-btn" for="fileInput">📁 Of upload een .txt/.log bestand</label>
     <input type="file" id="fileInput" class="visually-hidden" accept=".txt,.log,text/plain">
     <textarea id="report" spellcheck="false" placeholder="=== ARVIS DIAGNOSE RAPPORT ===&#10;...&#10;=== ARVIS_DIAG_B64_START ===&#10;...&#10;=== ARVIS_DIAG_B64_END ==="></textarea>
@@ -233,6 +240,7 @@ de werking.
   var reportEl = document.getElementById("report");
   var analyzeBtn = document.getElementById("analyzeBtn");
   var fileInput = document.getElementById("fileInput");
+  var clipboardBtn = document.getElementById("clipboardBtn");
   var copyBtn = document.getElementById("copyBtn");
   var messageEl = document.getElementById("message");
   var resultCard = document.getElementById("resultCard");
@@ -550,6 +558,28 @@ de werking.
     resultCard.classList.remove("hidden");
     copyBtn.disabled = false;
   }
+
+  // Klembordtekst direct in het tekstveld plakken en meteen analyseren.
+  clipboardBtn.addEventListener("click", async function () {
+    clearMessage();
+    try {
+      if (!navigator.clipboard || typeof navigator.clipboard.readText !== "function") {
+        throw new Error("clipboard API niet beschikbaar");
+      }
+      var text = await navigator.clipboard.readText();
+      if (!text || !String(text).trim()) {
+        showMessage("error", "<strong>Het klembord is leeg.</strong> Kopieer eerst uw volledige ARVIS DIAGNOSE RAPPORT en klik daarna opnieuw op <strong>Plak vanaf klembord &amp; Analyseer</strong>.");
+        return;
+      }
+      reportEl.value = String(text);
+      analyzeBtn.click();
+    } catch (err) {
+      showMessage("error",
+        "<strong>Kon niet vanaf het klembord lezen.</strong> Sommige browsers vragen hiervoor toestemming " +
+        "(of staan het alleen toe op een beveiligde verbinding). Sta klembordtoegang toe, of plak het " +
+        "rapport handmatig met Ctrl+V / ⌘V in het tekstveld hieronder.");
+    }
+  });
 
   // Bestand lokaal inlezen, in het tekstveld zetten en direct analyseren.
   fileInput.addEventListener("change", function () {
