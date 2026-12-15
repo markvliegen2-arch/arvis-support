@@ -86,3 +86,4 @@ de werking.
   `=== ARVIS_DIAG_B64_START ===` en `=== ARVIS_DIAG_B64_END ===`.
 - Verzin nooit waarden die niet in het rapport staan.
 - Vermeld bij oorzaak (a) altijd de veiligheidswaarschuwing voor de meterkast.
+- Negeer ongeldige systeemdatums uit 1970 (zoals sinds=1970-01-05); noem die datum niet aan de gebruiker maar zeg indien relevant "sinds het opstarten".

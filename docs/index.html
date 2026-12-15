@@ -73,8 +73,19 @@
   .alert.success { background: #123528; border: 1px solid var(--ok); }
   .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
   .stat {
-    background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px;
+    background: var(--panel-2); border: 1px solid var(--line); border-left: 6px solid var(--line);
+    border-radius: 10px; padding: 12px 14px;
   }
+  .stat.ok { border-left-color: var(--ok); }
+  .stat.warn { border-left-color: var(--warn); }
+  .stat.bad { border-left-color: var(--bad); }
+  .pill {
+    display: inline-block; margin-top: 6px; padding: 2px 10px; border-radius: 999px;
+    font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
+  }
+  .pill.ok { background: #123528; color: #7ee2ae; }
+  .pill.warn { background: #332a12; color: #ffd27a; }
+  .pill.bad { background: #3a1d1d; color: #ff9d97; }
   .stat .k { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; }
   .stat .v { font-size: 1.15rem; font-weight: 700; margin-top: 4px; word-break: break-word; }
   .badges { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
@@ -120,6 +131,11 @@
       <a class="ticket-link" id="ticketLink" href="https://github.com/markvliegen2-arch/arvis-support/issues/new?template=support.yml" target="_blank" rel="noopener">Open GitHub Support Ticket</a>
     </div>
     <div id="message" class="hidden"></div>
+    <div id="aiShortcuts" class="row hidden">
+      <a class="ticket-link" href="https://chatgpt.com/" target="_blank" rel="noopener">Open ChatGPT</a>
+      <a class="ticket-link" href="https://claude.ai/new" target="_blank" rel="noopener">Open Claude</a>
+      <a class="ticket-link" href="https://gemini.google.com/app" target="_blank" rel="noopener">Open Gemini</a>
+    </div>
   </section>
 
   <section class="card hidden" id="resultCard">
@@ -226,7 +242,8 @@ de werking.
   het volledige **ARVIS DIAGNOSE RAPPORT** inclusief het blok tussen
   `=== ARVIS_DIAG_B64_START ===` en `=== ARVIS_DIAG_B64_END ===`.
 - Verzin nooit waarden die niet in het rapport staan.
-- Vermeld bij oorzaak (a) altijd de veiligheidswaarschuwing voor de meterkast.</script>
+- Vermeld bij oorzaak (a) altijd de veiligheidswaarschuwing voor de meterkast.
+- Negeer ongeldige systeemdatums uit 1970 (zoals sinds=1970-01-05); noem die datum niet aan de gebruiker maar zeg indien relevant "sinds het opstarten".</script>
 
 <script>
 (function () {
@@ -248,6 +265,7 @@ de werking.
   var badgesEl = document.getElementById("badges");
   var warningsEl = document.getElementById("warningsList");
   var rawJsonEl = document.getElementById("rawJson");
+  var aiShortcutsEl = document.getElementById("aiShortcuts");
 
   function showMessage(kind, html) {
     messageEl.className = "alert " + kind;
@@ -328,13 +346,24 @@ de werking.
     return undefined;
   }
 
+  // 1970-epoch bug: ongeldige systeemdatums (jaartal < 2020) nooit als echte
+  // datum tonen, maar als "onbekend (sinds opstarten)".
+  function fixEpochDates(text) {
+    return String(text).replace(
+      /\b(\d{4})-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?)?\b/g,
+      function (match, year) {
+        return parseInt(year, 10) < 2020 ? "onbekend (sinds opstarten)" : match;
+      }
+    );
+  }
+
   function fmt(value) {
     if (value === undefined || value === null || value === "") return "—";
     if (typeof value === "object") {
       var s = JSON.stringify(value);
-      return s.length > 160 ? s.slice(0, 160) + " …" : s;
+      return fixEpochDates(s.length > 160 ? s.slice(0, 160) + " …" : s);
     }
-    return String(value);
+    return fixEpochDates(String(value));
   }
 
   function firstNumber(value) {
@@ -529,29 +558,116 @@ de werking.
   }
 
   function render(data) {
+    var warnings = collectWarnings(data);
+    var flat = JSON.stringify(data).toLowerCase();
+
+    function boolValue(v) {
+      if (typeof v === "boolean") return v;
+      if (typeof v === "number") return v !== 0;
+      if (typeof v === "string") {
+        var t = v.trim().toLowerCase();
+        if (["true", "yes", "ja", "actief", "active", "blocked", "geblokkeerd", "1"].indexOf(t) >= 0) return true;
+        if (["false", "no", "nee", "inactief", "inactive", "niet geblokkeerd", "not blocked", "geen", "0", ""].indexOf(t) >= 0) return false;
+      }
+      return null;
+    }
+    function flagTrue(candidates) {
+      var b = boolValue(findKey(data, candidates));
+      if (b !== null) return b;
+      for (var i = 0; i < candidates.length; i++) {
+        var idx = flat.indexOf(candidates[i].toLowerCase());
+        if (idx >= 0 && flat.slice(idx, idx + 40).indexOf("true") >= 0) return true;
+      }
+      return false;
+    }
+    function present(v) { return v !== undefined && v !== null && v !== ""; }
+    function valueText(v) { return typeof v === "object" ? JSON.stringify(v).toLowerCase() : String(v).toLowerCase(); }
+
+    var mismatch = flagTrue(["mismatch", "ct_mismatch"]);
+    var pauze = flagTrue(["pauze", "pause", "paused"]);
+    var etaNum = firstNumber(findKey(data, ["battery_eta", "batterij_eta", "eta", "eta_status"]));
+    var twinNum = firstNumber(findKey(data, ["2r2c_status", "2r2c", "2r2c_twin", "twin_status", "thermal_twin_status"]));
+    var p1Num = firstNumber(findKey(data, ["p1_sprongen", "p1_jumps", "p1sprongen"]));
+    var learning = (etaNum !== null && etaNum < 15) || (twinNum !== null && twinNum < 48) || (p1Num !== null && p1Num < 3);
+    var antiPendel = /(anti[_\s-]?flap|anti[_\s-]?pendel|houdtijd)/.test(flat);
+    var hasWarning = warnings.length > 0;
+
+    var healthVal = findKey(data, ["health", "gezondheid", "health_status", "status"]);
+    var healthLevel = null, healthPill = null;
+    if (present(healthVal)) {
+      if (mismatch || pauze || /(error|fout|kritiek|critical|storing)/.test(valueText(healthVal)) ||
+          warnings.some(function (w) { return /error|fout|critical/i.test(w); })) {
+        healthLevel = "bad"; healthPill = "Actie nodig";
+      } else if (hasWarning) {
+        healthLevel = "bad"; healthPill = "Actie nodig";
+      } else if (learning || antiPendel) {
+        healthLevel = "warn"; healthPill = "Let op";
+      } else {
+        healthLevel = "ok"; healthPill = "OK";
+      }
+    }
+
+    var tempVal = findKey(data, ["battery_temp", "batterij_temp", "battery_temperature", "temp"]);
+    var tempLevel = null, tempPill = null;
+    if (present(tempVal)) {
+      var tempNum = firstNumber(tempVal);
+      if (tempNum === null) {
+        if (/oververhit|overheat|te heet|bevroren|frost/i.test(valueText(tempVal))) { tempLevel = "bad"; tempPill = "Actie nodig"; }
+      } else if (tempNum < 0 || tempNum > 45) {
+        tempLevel = "bad"; tempPill = "Actie nodig";
+      } else if (tempNum < 5 || tempNum >= 35) {
+        tempLevel = "warn"; tempPill = "Let op";
+      } else {
+        tempLevel = "ok"; tempPill = "OK";
+      }
+    }
+
+    var bmsVal = findKey(data, ["bms_limits", "bms_limieten", "bms_limit", "bms", "limieten"]);
+    var bmsLevel = null, bmsPill = null;
+    if (present(bmsVal)) {
+      var bmsBool = boolValue(bmsVal), bmsText = valueText(bmsVal);
+      if (/fout|error/.test(bmsText)) { bmsLevel = "bad"; bmsPill = "Actie nodig"; }
+      else if (bmsBool === false || /geen|onbeperkt|unlimited|no\s*limit|niet actief|inactive/.test(bmsText)) { bmsLevel = "ok"; bmsPill = "Geen limiet"; }
+      else { bmsLevel = "warn"; bmsPill = "Limiet actief"; }
+    }
+
+    var dischargeVal = findKey(data, ["discharge_blockade", "discharge-blokkade", "discharge_blocked", "ontladen_geblokkeerd", "blockade", "blocked"]);
+    var dischargeLevel = null, dischargePill = null;
+    if (present(dischargeVal)) {
+      var dBool = boolValue(dischargeVal), dText = valueText(dischargeVal);
+      if (/fout|error/.test(dText)) { dischargeLevel = "bad"; dischargePill = "Actie nodig"; }
+      else if (dBool === true || /actief|geblokkeerd|blocked|hysterese|lage soc|low soc/.test(dText)) { dischargeLevel = "warn"; dischargePill = "Geblokkeerd"; }
+      else if (dBool === false || /geen|niet geblokkeerd|not blocked/.test(dText)) { dischargeLevel = "ok"; dischargePill = "Niet geblokkeerd"; }
+      else { dischargeLevel = "warn"; dischargePill = "Let op"; }
+    }
+
     var rows = [
-      ["Versie", findKey(data, ["version", "arvis_version", "versie"])],
-      ["Driver / Profiel", findKey(data, ["driver", "driver_name", "profiel", "profile"])],
-      ["Actie", findKey(data, ["action", "actie", "current_action", "mode"])],
-      ["Gezondheid", findKey(data, ["health", "gezondheid", "health_status", "status"])],
-      ["Batterij-temp", findKey(data, ["battery_temp", "batterij_temp", "battery_temperature", "temp"])],
-      ["SoC", findKey(data, ["soc", "state_of_charge", "laadpercentage"])],
-      ["Batterij-eta status (leermodus)", findKey(data, ["battery_eta", "batterij_eta", "eta", "eta_status"])],
-      ["2R2C-twin status", findKey(data, ["2r2c_status", "2r2c", "2r2c_twin", "twin_status", "thermal_twin_status"])]
+      { k: "Versie", v: findKey(data, ["version", "arvis_version", "versie"]) },
+      { k: "Driver / Profiel", v: findKey(data, ["driver", "driver_name", "profiel", "profile"]) },
+      { k: "Actie", v: findKey(data, ["action", "actie", "current_action", "mode"]),
+        level: antiPendel ? "warn" : null, pill: antiPendel ? "Houdtijd actief" : null },
+      { k: "Gezondheid", v: healthVal, level: healthLevel, pill: healthPill },
+      { k: "Batterij-temp", v: tempVal, level: tempLevel, pill: tempPill },
+      { k: "SoC", v: findKey(data, ["soc", "state_of_charge", "laadpercentage"]) },
+      { k: "BMS-limieten", v: bmsVal, level: bmsLevel, pill: bmsPill },
+      { k: "Discharge-blokkade", v: dischargeVal, level: dischargeLevel, pill: dischargePill },
+      { k: "Batterij-eta status (leermodus)", v: findKey(data, ["battery_eta", "batterij_eta", "eta", "eta_status"]),
+        level: learning ? "warn" : null, pill: learning ? "Leermodus" : null },
+      { k: "2R2C-twin status", v: findKey(data, ["2r2c_status", "2r2c", "2r2c_twin", "twin_status", "thermal_twin_status"]),
+        level: learning ? "warn" : null, pill: learning ? "Leermodus" : null }
     ];
     statsEl.innerHTML = rows.map(function (r) {
-      return '<div class="stat"><div class="k">' + escapeHtml(r[0]) + '</div><div class="v">' +
-        escapeHtml(fmt(r[1])) + "</div></div>";
+      var pill = r.level ? '<span class="pill ' + r.level + '">' + escapeHtml(r.pill || "") + "</span>" : "";
+      return '<div class="stat' + (r.level ? " " + r.level : "") + '"><div class="k">' + escapeHtml(r.k) +
+        '</div><div class="v">' + escapeHtml(fmt(r.v)) + "</div>" + pill + "</div>";
     }).join("");
-
-    var warnings = collectWarnings(data);
     badgesEl.innerHTML = buildBadges(data, warnings).map(function (b) {
       return '<div class="badge ' + b.level + '"><strong>' + escapeHtml(b.title) +
         '</strong>' + b.text + "</div>";
     }).join("");
 
     warningsEl.innerHTML = warnings.length
-      ? warnings.slice(-10).map(function (w) { return "<li>" + escapeHtml(w) + "</li>"; }).join("")
+      ? warnings.slice(-10).map(function (w) { return "<li>" + escapeHtml(fmt(w)) + "</li>"; }).join("")
       : "<li>Geen recente waarschuwingen in het rapport.</li>";
 
     rawJsonEl.textContent = currentPretty;
@@ -694,7 +810,8 @@ de werking.
     }
     var original = copyBtn.textContent;
     copyBtn.textContent = "Gekopieerd ✓ Plak het nu in uw AI-chat";
-    showMessage("success", "<strong>Gekopieerd!</strong> Plak de prompt nu met één klik in elke AI-chat (bijv. ChatGPT, Claude of Gemini) voor een volledige analyse in gewone taal.");
+    aiShortcutsEl.classList.remove("hidden");
+    showMessage("success", "Gekopieerd naar klembord! Open hieronder je favoriete AI-chat en plak met Ctrl+V (of Cmd+V).");
     setTimeout(function () { copyBtn.textContent = original; }, 3500);
   });
 })();
