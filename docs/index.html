@@ -61,18 +61,21 @@
     text-decoration: none; font-weight: 600;
   }
   a.ticket-link:hover { background: #203d3d; }
+  .io-stack { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
   .upload-btn {
-    display: inline-block; padding: 12px 20px; border-radius: 999px; margin: 0 0 14px;
-    background: var(--panel-2); border: 1px solid var(--line-strong); color: var(--text);
-    font-weight: 600; cursor: pointer;
-  }
-  .upload-btn:hover { background: #203d3d; }
-  .clipboard-btn {
-    padding: 12px 20px; border-radius: var(--radius); margin: 0 10px 14px 0;
+    display: block; padding: 14px 20px; border-radius: var(--radius); margin: 0;
     background: var(--accent); border: 1px solid var(--accent); color: #06281c;
-    font-size: 1rem; font-weight: 700;
+    font-weight: 700; font-size: 1.05rem; text-align: center; cursor: pointer;
   }
-  .clipboard-btn:hover { background: var(--accent-dark); }
+  .upload-btn:hover { background: var(--accent-dark); }
+  .clipboard-btn {
+    padding: 12px 20px; border-radius: 999px; margin: 0; width: 100%;
+    background: var(--panel-2); border: 1px solid var(--line-strong); color: var(--text);
+    font-size: 1rem; font-weight: 600;
+  }
+  .clipboard-btn:hover { background: #203d3d; }
+  textarea.dragging { border-color: var(--accent); outline: 2px dashed var(--accent); outline-offset: -6px; }
+  #ioWarning { margin: 0 0 14px; }
   .visually-hidden {
     position: absolute; width: 1px; height: 1px; overflow: hidden;
     clip: rect(0 0 0 0); white-space: nowrap;
@@ -80,6 +83,7 @@
   .alert { border-radius: var(--radius); padding: 12px 14px; margin-top: 14px; font-size: 0.95rem; }
   .alert.error { background: #331616; border: 1px solid var(--bad); }
   .alert.success { background: #0e2b23; border: 1px solid var(--ok); }
+  .alert.warn { background: #2e2410; border: 1px solid var(--warn); }
   .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
   .stat {
     background: var(--panel-2); border: 1px solid var(--line); border-left: 6px solid var(--line);
@@ -128,9 +132,12 @@
 
   <section class="card">
     <label for="report">1. Plak hier uw volledige ARVIS DIAGNOSE RAPPORT</label>
-    <button type="button" id="clipboardBtn" class="clipboard-btn">📋 Plak vanaf klembord &amp; Analyseer</button>
-    <label class="upload-btn" for="fileInput">📁 Of upload een .txt/.log bestand</label>
-    <input type="file" id="fileInput" class="visually-hidden" accept=".txt,.log,text/plain">
+    <div class="io-stack">
+      <label class="upload-btn" for="fileInput">📁 Kies gedownload .txt / .log bestand</label>
+      <input type="file" id="fileInput" class="visually-hidden" accept=".txt,.log,text/plain">
+      <button type="button" id="clipboardBtn" class="clipboard-btn">📋 Plak vanaf klembord</button>
+    </div>
+    <div id="ioWarning" class="alert warn hidden" role="alert"></div>
     <textarea id="report" spellcheck="false" placeholder="=== ARVIS DIAGNOSE RAPPORT ===&#10;...&#10;=== ARVIS_DIAG_B64_START ===&#10;...&#10;=== ARVIS_DIAG_B64_END ==="></textarea>
     <p class="hint">Het volledige rapport is nodig, inclusief het blok tussen <code>ARVIS_DIAG_B64_START</code> en <code>ARVIS_DIAG_B64_END</code>.</p>
 
@@ -267,6 +274,7 @@ de werking.
   var analyzeBtn = document.getElementById("analyzeBtn");
   var fileInput = document.getElementById("fileInput");
   var clipboardBtn = document.getElementById("clipboardBtn");
+  var ioWarningEl = document.getElementById("ioWarning");
   var copyBtn = document.getElementById("copyBtn");
   var messageEl = document.getElementById("message");
   var resultCard = document.getElementById("resultCard");
@@ -684,34 +692,31 @@ de werking.
     copyBtn.disabled = false;
   }
 
-  // Klembordtekst direct in het tekstveld plakken en meteen analyseren.
-  clipboardBtn.addEventListener("click", async function () {
-    clearMessage();
-    try {
-      if (!navigator.clipboard || typeof navigator.clipboard.readText !== "function") {
-        throw new Error("clipboard API niet beschikbaar");
-      }
-      var text = await navigator.clipboard.readText();
-      if (!text || !String(text).trim()) {
-        showMessage("error", "<strong>Het klembord is leeg.</strong> Kopieer eerst uw volledige ARVIS DIAGNOSE RAPPORT en klik daarna opnieuw op <strong>Plak vanaf klembord &amp; Analyseer</strong>.");
-        return;
-      }
-      reportEl.value = String(text);
-      analyzeBtn.click();
-    } catch (err) {
-      showMessage("error",
-        "<strong>Kon niet vanaf het klembord lezen.</strong> Sommige browsers vragen hiervoor toestemming " +
-        "(of staan het alleen toe op een beveiligde verbinding). Sta klembordtoegang toe, of plak het " +
-        "rapport handmatig met Ctrl+V / ⌘V in het tekstveld hieronder.");
-    }
-  });
+  // --- Betrouwbaar inladen: bestand = primair, klembord = secundair ---
+  var IO_WARNING = "Het klembord kon niet volledig worden uitgelezen (op mobiel worden grote rapporten vaak afgekapt). Kies hierboven uw gedownloade .txt-bestand uit Downloads.";
 
-  // Bestand lokaal inlezen, in het tekstveld zetten en direct analyseren.
-  fileInput.addEventListener("change", function () {
-    var file = fileInput.files && fileInput.files[0];
-    fileInput.value = "";
+  function isCompleteDiag(text) {
+    return String(text || "").indexOf("ARVIS_DIAG_B64_START") >= 0 &&
+           String(text || "").indexOf("ARVIS_DIAG_B64_END") >= 0;
+  }
+  function showIoWarning() {
+    ioWarningEl.textContent = IO_WARNING;
+    ioWarningEl.classList.remove("hidden");
+  }
+  function hideIoWarning() {
+    ioWarningEl.classList.add("hidden");
+    ioWarningEl.textContent = "";
+  }
+  function focusReportForManualPaste() {
+    reportEl.focus();
+    reportEl.select();
+  }
+
+  // Bestand (upload of drag & drop) lokaal inlezen en direct analyseren.
+  function readReportFile(file) {
     if (!file) return;
     clearMessage();
+    hideIoWarning();
     var reader = new FileReader();
     reader.onload = function () {
       reportEl.value = String(reader.result || "");
@@ -721,6 +726,71 @@ de werking.
       showMessage("error", "<strong>Bestand kon niet worden gelezen.</strong> Probeer het opnieuw of plak de inhoud van het rapport handmatig in het tekstveld.");
     };
     reader.readAsText(file);
+  }
+
+  fileInput.addEventListener("change", function () {
+    var file = fileInput.files && fileInput.files[0];
+    fileInput.value = "";
+    readReportFile(file);
+  });
+
+  // Drag & drop van een .txt/.log-bestand op het tekstvak.
+  ["dragenter", "dragover"].forEach(function (evt) {
+    reportEl.addEventListener(evt, function (e) {
+      e.preventDefault();
+      reportEl.classList.add("dragging");
+    });
+  });
+  ["dragleave", "drop"].forEach(function (evt) {
+    reportEl.addEventListener(evt, function (e) {
+      e.preventDefault();
+      reportEl.classList.remove("dragging");
+    });
+  });
+  reportEl.addEventListener("drop", function (e) {
+    var file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (file) readReportFile(file);
+  });
+
+  // Klembord: bij weigering/fout of afgekapt rapport (END ontbreekt) terugvallen
+  // op het tekstvak, zodat handmatig plakken alsnog kan.
+  clipboardBtn.addEventListener("click", async function () {
+    clearMessage();
+    hideIoWarning();
+    try {
+      if (!navigator.clipboard || typeof navigator.clipboard.readText !== "function") {
+        throw new Error("clipboard API niet beschikbaar");
+      }
+      var text = await navigator.clipboard.readText();
+      if (!text || !String(text).trim()) {
+        showIoWarning();
+        focusReportForManualPaste();
+        return;
+      }
+      reportEl.value = String(text);
+      if (!isCompleteDiag(text)) {
+        showIoWarning();
+        focusReportForManualPaste();
+        return;
+      }
+      hideIoWarning();
+      analyzeBtn.click();
+    } catch (err) {
+      showIoWarning();
+      focusReportForManualPaste();
+    }
+  });
+
+  // Handmatig plakken bewaken: B64-start zonder B64-end = afgekapt rapport.
+  reportEl.addEventListener("paste", function () {
+    setTimeout(function () {
+      var value = reportEl.value || "";
+      if (value.indexOf("ARVIS_DIAG_B64_START") >= 0 && value.indexOf("ARVIS_DIAG_B64_END") < 0) {
+        showIoWarning();
+      } else {
+        hideIoWarning();
+      }
+    }, 0);
   });
 
   analyzeBtn.addEventListener("click", async function () {
