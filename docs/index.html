@@ -424,14 +424,19 @@ de werking.
     var text = String(rawText || "").replace(/^\uFEFF/, "");
     var lines = text.split(/\r\n|\r|\n/);
 
-    function labeledValue(patterns) {
+    function labeledValue(patterns, skipSectionHeadings) {
+      function isSectionHeading(line) {
+        return /^\s*===/.test(line) || /===\s*$/.test(line);
+      }
       for (var p = 0; p < patterns.length; p++) {
         for (var i = 0; i < lines.length; i++) {
+          if (skipSectionHeadings && isSectionHeading(lines[i])) continue;
           var m = lines[i].match(patterns[p]);
           if (!m) continue;
           var rest = cleanLabelValue(lines[i].slice(m.index + m[0].length));
           if (rest) return rest;
           for (var j = i + 1; j < lines.length; j++) {
+            if (skipSectionHeadings && isSectionHeading(lines[j])) continue;
             var next = cleanLabelValue(lines[j]);
             if (next) return next;
           }
@@ -468,7 +473,13 @@ de werking.
     var eta = labeledValue([/batterij[-\s_]?eta/i, /battery[_\s-]?eta/i, /\beta\b/i]);
     if (eta) fields.battery_eta = eta;
 
-    var twin = labeledValue([/2\s*r\s*2\s*c(?:[-\s_]?twin)?/i, /thermal[_\s-]?twin/i]);
+    // Alleen echte statusregels "2R2C-twin ..." of "thermaltwin ...";
+    // sectiekoppen zoals "=== 2R2C-twin ===" worden genegeerd.
+    var twin = labeledValue([
+      /^\s*(?:[-*•]\s*)?2r2c[-\s_]?twin\b/i,
+      /^\s*(?:[-*•]\s*)?thermaltwin\b/i,
+      /^\s*(?:[-*•]\s*)?thermal[_\s-]?twin\b/i
+    ], true);
     if (twin) fields["2r2c_status"] = twin;
 
     var bms = labeledValue([/\bbms[-\s_]?limieten?\b/i, /\bbms\b/i]);
@@ -481,6 +492,8 @@ de werking.
     var warnings = [];
     function addWarning(s) {
       var w = cleanLabelValue(s).replace(/^[-*•]\s*/, "").replace(/^\d+[.)]\s*/, "");
+      // "Status-sleutels:"-regels zijn metadata, geen echte WARNING/ERROR-meldingen.
+      if (/^status-sleutels\s*:/i.test(w)) return;
       if (w && warnings.indexOf(w) < 0 && warnings.length < 10) warnings.push(w);
     }
     for (var h = 0; h < lines.length; h++) {
