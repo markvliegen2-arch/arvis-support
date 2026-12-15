@@ -52,6 +52,16 @@
     text-decoration: none; font-weight: 600;
   }
   a.ticket-link:hover { background: var(--line); }
+  .upload-btn {
+    display: inline-block; padding: 12px 20px; border-radius: 10px; margin: 0 0 14px;
+    background: var(--panel-2); border: 1px solid var(--line); color: var(--text);
+    font-weight: 600; cursor: pointer;
+  }
+  .upload-btn:hover { background: var(--line); }
+  .visually-hidden {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip: rect(0 0 0 0); white-space: nowrap;
+  }
   .alert { border-radius: 10px; padding: 12px 14px; margin-top: 14px; font-size: 0.95rem; }
   .alert.error { background: #3a1d1d; border: 1px solid var(--bad); }
   .alert.success { background: #123528; border: 1px solid var(--ok); }
@@ -92,6 +102,8 @@
 
   <section class="card">
     <label for="report">1. Plak hier uw volledige ARVIS DIAGNOSE RAPPORT</label>
+    <label class="upload-btn" for="fileInput">📁 Of upload een .txt/.log bestand</label>
+    <input type="file" id="fileInput" class="visually-hidden" accept=".txt,.log,text/plain">
     <textarea id="report" spellcheck="false" placeholder="=== ARVIS DIAGNOSE RAPPORT ===&#10;...&#10;=== ARVIS_DIAG_B64_START ===&#10;...&#10;=== ARVIS_DIAG_B64_END ==="></textarea>
     <p class="hint">Het volledige rapport is nodig, inclusief het blok tussen <code>ARVIS_DIAG_B64_START</code> en <code>ARVIS_DIAG_B64_END</code>.</p>
 
@@ -220,6 +232,7 @@ de werking.
 
   var reportEl = document.getElementById("report");
   var analyzeBtn = document.getElementById("analyzeBtn");
+  var fileInput = document.getElementById("fileInput");
   var copyBtn = document.getElementById("copyBtn");
   var messageEl = document.getElementById("message");
   var resultCard = document.getElementById("resultCard");
@@ -407,6 +420,23 @@ de werking.
     resultCard.classList.remove("hidden");
     copyBtn.disabled = false;
   }
+
+  // Bestand lokaal inlezen, in het tekstveld zetten en direct analyseren.
+  fileInput.addEventListener("change", function () {
+    var file = fileInput.files && fileInput.files[0];
+    fileInput.value = "";
+    if (!file) return;
+    clearMessage();
+    var reader = new FileReader();
+    reader.onload = function () {
+      reportEl.value = String(reader.result || "");
+      analyzeBtn.click();
+    };
+    reader.onerror = function () {
+      showMessage("error", "<strong>Bestand kon niet worden gelezen.</strong> Probeer het opnieuw of plak de inhoud van het rapport handmatig in het tekstveld.");
+    };
+    reader.readAsText(file);
+  });
 
   analyzeBtn.addEventListener("click", async function () {
     clearMessage();
