@@ -6,22 +6,37 @@ body:
   - type: markdown
     attributes:
       value: |
-        Bedankt voor uw aanvraag! Vul beide verplichte velden in. Een ticket zonder geldig **ARVIS DIAGNOSE RAPPORT** (inclusief het `ARVIS_DIAG_B64`-blok) wordt automatisch gesloten.
+        Bedankt voor uw aanvraag! Vul alle verplichte velden in. Een ticket zonder geldig **ARVIS DIAGNOSE RAPPORT** (inclusief het `ARVIS_DIAG_B64`-blok) wordt automatisch gesloten. Heeft u het rapport nog niet bij de hand? Download het `.txt`-bestand uit ARVIS en sleep het hieronder direct in het daarvoor bedoelde vak.
+
+  - type: dropdown
+    id: categorie
+    attributes:
+      label: Categorie
+      description: Waar gaat uw vraag of observatie over?
+      options:
+        - Hardware-test / Omvormer-koppeling
+        - Accu laad-/ontlaadgedrag
+        - Warmtepomp / 2R2C-twin
+        - Auto-Discovery / Setup
+        - Overig
+    validations:
+      required: true
 
   - type: textarea
     id: description
     attributes:
-      label: Korte omschrijving van uw vraag of observatie
-      description: Beschrijf in een paar zinnen wat uw vraag is of wat u heeft gezien.
-      placeholder: Bijvoorbeeld "Accu laadt niet op ondanks zonnige dag" of "Onverwachte melding in de app"
+      label: Wat gebeurt er en wat verwachtte je?
+      description: Beschrijf kort wat u ziet gebeuren en wat u verwachtte te zien.
+      placeholder: 'Bijvoorbeeld "Accu laadt niet op ondanks zonnige dag; ik verwachtte laden rond 12:00" of "Onverwachte melding in de app: …"'
     validations:
       required: true
 
   - type: textarea
     id: diagnose-rapport
     attributes:
-      label: ARVIS DIAGNOSE RAPPORT (verplicht)
-      description: Plak hier het volledige diagnoserapport, inclusief het blok tussen `=== ARVIS_DIAG_B64_START ===` en `=== ARVIS_DIAG_B64_END ===`.
+      label: ARVIS Diagnose Rapport (plak tekst of sleep hier uw .txt-bestand in)
+      description: |
+        Sleep uw gedownloade `.txt`-bestand direct in dit vak, of plak de volledige tekst van het rapport hier. Plak de tekst het liefst vanuit het ARVIS Support-portaal, of kopieer het volledige rapport inclusief het blok tussen `=== ARVIS_DIAG_B64_START ===` en `=== ARVIS_DIAG_B64_END ===`.
       placeholder: |
         === ARVIS DIAGNOSE RAPPORT ===
         ...
@@ -31,3 +46,11 @@ body:
       render: text
     validations:
       required: true
+
+  - type: checkboxes
+    id: voorcontrole
+    attributes:
+      label: Voorcontrole gedaan
+      options:
+        - label: Ik heb mijn rapport eerst door de 10-seconden check op het ARVIS Support-portaal gehaald.
+          required: false

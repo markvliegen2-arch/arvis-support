@@ -2,13 +2,18 @@ name: ARVIS Auto-Triage
 
 on:
   issues:
-    types: [opened]
+    types: [opened, edited]
+  issue_comment:
+    types: [created]
 
 permissions:
+  contents: read
   issues: write
 
 jobs:
   triage:
+    # Voorkom loops door de bot zelf (eigen reacties triggeren geen nieuwe run).
+    if: ${{ github.event_name != 'issue_comment' || github.event.sender.login != 'github-actions[bot]' }}
     runs-on: ubuntu-latest
     steps:
       - name: Repository uitchecken
@@ -17,48 +22,78 @@ jobs:
       - name: Issue-body analyseren
         id: analyze
         env:
-          ISSUE_BODY: ${{ github.event.issue.body }}
+          # Bij een reactie wordt ook de comment-tekst (mogelijk met het
+          # alsnog toegevoegde rapport) meegenomen in de analyse.
+          ISSUE_BODY: |
+            ${{ github.event.issue.body }}
+
+            ${{ github.event_name == 'issue_comment' && github.event.comment.body || '' }}
         run: python3 scripts/analyze_diag.py
 
-      - name: Samenvatting als reactie plaatsen
+      - name: Labels aanmaken en toepassen
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          while IFS= read -r label; do
+            [ -z "$label" ] && continue
+            case "$label" in
+              rapport-compleet)   color="10b981" ;;
+              rapport-incompleet) color="f59e0b" ;;
+              ct-waarschuwing)    color="ef4444" ;;
+              leermodus)          color="f59e0b" ;;
+              dispatch-mismatch)  color="ef4444" ;;
+              discharge-blokkade) color="f59e0b" ;;
+              *)                  color="8fa8a8" ;;
+            esac
+            gh label create "$label" --color "$color" --force \
+              --repo "${{ github.repository }}" || true
+          done < triage_labels.txt
+
+          LABELS="$(paste -sd, triage_labels.txt)"
+          gh issue edit "${{ github.event.issue.number }}" \
+            --add-label "$LABELS" \
+            --repo "${{ github.repository }}"
+
+          # Het tegenovergestelde rapportstatus-label opruimen.
+          if grep -qx "rapport-compleet" triage_labels.txt; then
+            OLD_LABEL="rapport-incompleet"
+          else
+            OLD_LABEL="rapport-compleet"
+          fi
+          gh issue edit "${{ github.event.issue.number }}" \
+            --remove-label "$OLD_LABEL" \
+            --repo "${{ github.repository }}" || true
+
+      - name: Samenvatting als reactie plaatsen of bijwerken
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          EXISTING="$(gh api "repos/${{ github.repository }}/issues/${{ github.event.issue.number }}/comments" \
+            --jq '[.[] | select(.body | contains("<!-- arvis-auto-triage -->"))] | last | .id // empty')"
+          if [ -n "$EXISTING" ]; then
+            gh api -X PATCH "repos/${{ github.repository }}/issues/comments/${EXISTING}" \
+              -F body=@report_summary.md
+          else
+            gh issue comment "${{ github.event.issue.number }}" \
+              --body-file report_summary.md \
+              --repo "${{ github.repository }}"
+          fi
+
+      # --- Optioneel: volledige AI-analyse ---
+      # Activeer door OPENAI_API_KEY resp. ANTHROPIC_API_KEY als Actions-secret
+      # te definiëren en de desbetreffende stap te uncommenten. Roep dan uw
+      # analyse-API aan met de sleutel en plaats het resultaat als reactie.
+
+      - name: Ticket heropenen als rapport compleet is
+        if: ${{ steps.analyze.outputs.valid == 'true' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: >-
-          gh issue comment "${{ github.event.issue.number }}"
-          --body-file report_summary.md
-          --repo "${{ github.repository }}"
+          gh issue reopen "${{ github.event.issue.number }}"
+          --repo "${{ github.repository }}" || true
 
-      # --- Optioneel: volledige AI-analyse ---
-      # Zet een van onderstaande stappen aan door het secret te definiëren
-      # (Settings -> Secrets and variables -> Actions) en de `if:` te activeren.
-      # Voorbeeld met OpenAI:
-      #
-      # - name: Volledige AI-analyse (OpenAI)
-      #   if: ${{ secrets.OPENAI_API_KEY != '' && steps.analyze.outputs.valid == 'true' }}
-      #   env:
-      #     GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      #     OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-      #     ISSUE_BODY: ${{ github.event.issue.body }}
-      #   run: |
-      #     # Roep hier uw analyse-script/-API aan met $OPENAI_API_KEY
-      #     # en plaats het resultaat met `gh issue comment`.
-      #     :
-      #
-      # Voorbeeld met Anthropic:
-      #
-      # - name: Volledige AI-analyse (Anthropic)
-      #   if: ${{ secrets.ANTHROPIC_API_KEY != '' && steps.analyze.outputs.valid == 'true' }}
-      #   env:
-      #     GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      #     ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-      #     ISSUE_BODY: ${{ github.event.issue.body }}
-      #   run: |
-      #     # Roep hier uw analyse-script/-API aan met $ANTHROPIC_API_KEY
-      #     # en plaats het resultaat met `gh issue comment`.
-      #     :
-
-      - name: Ticket sluiten als diagnoserapport ontbreekt
-        if: ${{ steps.analyze.outputs.valid == 'false' }}
+      - name: Ticket sluiten als diagnoserapport ontbreekt bij openen
+        if: ${{ steps.analyze.outputs.valid == 'false' && github.event_name == 'issues' && github.event.action == 'opened' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: >-
