@@ -253,10 +253,18 @@ de werking.
   }
 
   // Decodeert base64 -> bytes -> zlib/deflate -> UTF-8 tekst.
+  // Robuust tegen \r\n, spaties, tabs en marker-resten rond het blok:
+  // alleen echte base64-tekens blijven over, de padding wordt opnieuw opgebouwd.
   async function decodePayload(payload) {
-    var clean = payload.replace(/\s+/g, "");
+    var clean = String(payload || "").replace(/[^A-Za-z0-9+/]/g, "");
+    if (!clean || clean.length % 4 === 1) throw new Error("Ongeldige base64-lengte");
     while (clean.length % 4 !== 0) clean += "=";
-    var binary = atob(clean);
+    var binary;
+    try {
+      binary = atob(clean);
+    } catch (err) {
+      throw new Error("Ongeldige base64");
+    }
     var bytes = new Uint8Array(binary.length);
     for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
 
@@ -278,6 +286,7 @@ de werking.
             text += chunk.value;
           }
         })();
+        pump.catch(function () {}); // voorkom unhandled rejection; echte fout volgt via writer/await hieronder
         await pending;
         await writer.close();
         await pump;
@@ -391,9 +400,117 @@ de werking.
     return badges;
   }
 
+  // Haalt het B64-blok eruit, ook als de ===-markeringen of regeleindes afwijken.
+  function extractB64Payload(text) {
+    var startToken = "ARVIS_DIAG_B64_START";
+    var endToken = "ARVIS_DIAG_B64_END";
+    var startIdx = text.indexOf(startToken);
+    var endIdx = text.indexOf(endToken);
+    if (startIdx < 0 || endIdx < 0 || endIdx <= startIdx) return null;
+    return text.slice(startIdx + startToken.length, endIdx);
+  }
+
+  function cleanLabelValue(s) {
+    return String(s || "")
+      .replace(/[*_`]/g, "")
+      .replace(/^\s*[:=\-–—|]+\s*/, "")
+      .replace(/\s*\|\s*$/, "")
+      .trim();
+  }
+
+  // Fallback: parse de leesbare tekstsecties uit een rapport zonder (werkend)
+  // B64-blok. Retourneert { fields, count } met dezelfde sleutels als de JSON.
+  function parseReadableReport(rawText) {
+    var text = String(rawText || "").replace(/^\uFEFF/, "");
+    var lines = text.split(/\r\n|\r|\n/);
+
+    function labeledValue(patterns) {
+      for (var p = 0; p < patterns.length; p++) {
+        for (var i = 0; i < lines.length; i++) {
+          var m = lines[i].match(patterns[p]);
+          if (!m) continue;
+          var rest = cleanLabelValue(lines[i].slice(m.index + m[0].length));
+          if (rest) return rest;
+          for (var j = i + 1; j < lines.length; j++) {
+            var next = cleanLabelValue(lines[j]);
+            if (next) return next;
+          }
+        }
+      }
+      return null;
+    }
+
+    var fields = {};
+    var version = labeledValue([/^\s*versie\b/i, /\bversion\b/i]);
+    if (!version) {
+      var vm = text.match(/\bv\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?\b/i) ||
+               text.match(/\bversie[^0-9\n]*(\d+\.\d+(?:\.\d+)?)/i);
+      if (vm) version = vm[1] || vm[0];
+    }
+    if (version) fields.version = version;
+
+    var driver = labeledValue([/\bdriver\b/i, /\bprofiel\b/i, /\bprofile\b/i]);
+    if (driver) fields.driver = driver;
+
+    var action = labeledValue([/\bhuidige\s+actie\b/i, /\bactie\b/i, /\baction\b/i]);
+    if (!action) action = labeledValue([/^\s*mode\b/i]);
+    if (action) fields.action = action;
+
+    var health = labeledValue([/\bgezondheid\b/i, /\bhealth(?:[_\s-]?status)?\b/i]);
+    if (health) fields.health = health;
+
+    var temp = labeledValue([/batterij[-\s_]?temp/i, /battery[_\s-]?temp/i, /accu[-\s_]?temp/i]);
+    if (temp) fields.battery_temp = temp;
+
+    var soc = labeledValue([/\bsoc\b/i, /state[_\s-]?of[_\s-]?charge/i, /laadpercentage/i]);
+    if (soc) fields.soc = soc;
+
+    var eta = labeledValue([/batterij[-\s_]?eta/i, /battery[_\s-]?eta/i, /\beta\b/i]);
+    if (eta) fields.battery_eta = eta;
+
+    var twin = labeledValue([/2\s*r\s*2\s*c(?:[-\s_]?twin)?/i, /thermal[_\s-]?twin/i]);
+    if (twin) fields["2r2c_status"] = twin;
+
+    var bms = labeledValue([/\bbms[-\s_]?limieten?\b/i, /\bbms\b/i]);
+    if (bms) fields.bms_limits = bms;
+
+    var discharge = labeledValue([/discharge[-\s_]?blokkade/i, /\bontlad\w*\s+geblokkeerd\b/i]);
+    if (discharge) fields.discharge_blockade = discharge;
+
+    // Waarschuwingen: eerst een kop-sectie, daarna losse signaalregels.
+    var warnings = [];
+    function addWarning(s) {
+      var w = cleanLabelValue(s).replace(/^[-*•]\s*/, "").replace(/^\d+[.)]\s*/, "");
+      if (w && warnings.indexOf(w) < 0 && warnings.length < 10) warnings.push(w);
+    }
+    for (var h = 0; h < lines.length; h++) {
+      if (/waarschuwing|warnings?/i.test(lines[h]) && lines[h].trim().length < 60) {
+        for (var n = h + 1; n < lines.length && warnings.length < 10; n++) {
+          var wl = lines[n].trim();
+          if (!wl) { if (warnings.length) break; else continue; }
+          if (/^(===|---|#{1,6}\s)/.test(wl)) break;
+          if (warnings.length &&
+              /^(versie|actie|gezondheid|batterij|accu|soc|driver|profiel|profile|mode)\b[^.\n]{0,40}[:=]/i.test(wl)) break;
+          addWarning(wl);
+        }
+        break;
+      }
+    }
+    for (var s = 0; s < lines.length; s++) {
+      if (/^\s*(waarschuwingen|warnings?)\s*:?\s*$/i.test(lines[s])) continue; // kop zelf is geen waarschuwing
+      if (/(⚠|waarschuwing|warning|\berror\b|\bfout\b|niet geslaagd|implausibel|omgekeerd|modbus)/i.test(lines[s])) {
+        addWarning(lines[s]);
+      }
+    }
+    if (warnings.length) fields.warnings = warnings;
+
+    return { fields: fields, count: Object.keys(fields).length };
+  }
+
   function render(data) {
     var rows = [
       ["Versie", findKey(data, ["version", "arvis_version", "versie"])],
+      ["Driver / Profiel", findKey(data, ["driver", "driver_name", "profiel", "profile"])],
       ["Actie", findKey(data, ["action", "actie", "current_action", "mode"])],
       ["Gezondheid", findKey(data, ["health", "gezondheid", "health_status", "status"])],
       ["Batterij-temp", findKey(data, ["battery_temp", "batterij_temp", "battery_temperature", "temp"])],
@@ -440,36 +557,73 @@ de werking.
 
   analyzeBtn.addEventListener("click", async function () {
     clearMessage();
-    var text = reportEl.value || "";
-    var m = text.match(/=== ARVIS_DIAG_B64_START ===([\s\S]*?)=== ARVIS_DIAG_B64_END ===/);
-    if (!m) {
-      resultCard.classList.add("hidden");
-      copyBtn.disabled = true;
-      currentData = null;
-      currentPretty = "";
-      showMessage("error",
-        "<strong>Geen geldig diagnoserapport gevonden.</strong> Plak het volledige " +
-        "<strong>ARVIS DIAGNOSE RAPPORT</strong>, inclusief het blok tussen " +
-        "<code>=== ARVIS_DIAG_B64_START ===</code> en <code>=== ARVIS_DIAG_B64_END ===</code>.");
-      return;
-    }
+    var text = String(reportEl.value || "").replace(/^\uFEFF/, "");
     analyzeBtn.disabled = true;
-    analyzeBtn.textContent = "Bezig met uitpakken …";
-    try {
-      var jsonText = await decodePayload(m[1]);
-      currentData = JSON.parse(jsonText);
+    analyzeBtn.textContent = "Bezig met analyseren \u2026";
+
+    function finishWithFallback(sourceText, reason) {
+      var parsed = parseReadableReport(sourceText);
+      var hasArvis = /ARVIS/i.test(sourceText);
+      if (!parsed || (parsed.count === 0 && !hasArvis)) return false;
+      currentData = parsed.fields;
       currentPretty = JSON.stringify(currentData, null, 2);
       render(currentData);
-      showMessage("success", "<strong>Rapport uitgepakt.</strong> Zie de statuskaart hieronder.");
+      if (reason === "b64") {
+        showMessage("success",
+          "<strong>B64-blok kon niet worden uitgepakt — leesbare tekst gebruikt.</strong> " +
+          "De statuskaart is automatisch gevuld uit de tekst van het rapport. " +
+          "De knop <strong>Kopieer complete AI-analyse prompt</strong> bevat het volledige rapport.");
+      } else {
+        showMessage("success",
+          "<strong>Geen ARVIS_DIAG_B64-blok gevonden — leesbare tekst gebruikt.</strong> " +
+          "De statuskaart is automatisch gevuld uit de tekst van het rapport. " +
+          "De knop <strong>Kopieer complete AI-analyse prompt</strong> bevat het volledige rapport.");
+      }
       resultCard.scrollIntoView({ behavior: "smooth", block: "start" });
-    } catch (err) {
+      return true;
+    }
+
+    try {
+      var payload = extractB64Payload(text);
+      var decompressedText = null;
+      if (payload !== null) {
+        try {
+          decompressedText = await decodePayload(payload);
+          var parsedData = JSON.parse(decompressedText);
+          if (parsedData && typeof parsedData === "object") {
+            currentData = parsedData;
+            currentPretty = JSON.stringify(currentData, null, 2);
+            render(currentData);
+            showMessage("success", "<strong>Rapport uitgepakt.</strong> Zie de statuskaart hieronder.");
+            resultCard.scrollIntoView({ behavior: "smooth", block: "start" });
+            return;
+          }
+          throw new Error("Geen JSON-object in het B64-blok");
+        } catch (err) {
+          // decompressie/parse mislukt -> slimme tekstfallback hieronder
+          var source = decompressedText ? decompressedText + "\n" + text : text;
+          if (finishWithFallback(source, "b64")) return;
+          resultCard.classList.add("hidden");
+          copyBtn.disabled = true;
+          currentData = null;
+          currentPretty = "";
+          showMessage("error",
+            "<strong>Het rapport kon niet worden uitgepakt en bevat geen leesbare ARVIS-status.</strong> " +
+            "Controleer of u het volledige, ongekorte rapport heeft geplakt (inclusief het blok tussen " +
+            "<code>ARVIS_DIAG_B64_START</code> en <code>ARVIS_DIAG_B64_END</code>), of plak een .txt/.log-bestand.");
+          return;
+        }
+      }
+      // Geen B64-blok aanwezig -> direct de leesbare tekst parsen.
+      if (finishWithFallback(text, "missing")) return;
       resultCard.classList.add("hidden");
       copyBtn.disabled = true;
       currentData = null;
       currentPretty = "";
       showMessage("error",
-        "<strong>Het rapport kon niet worden uitgepakt.</strong> Controleer of u het volledige, " +
-        "ongekorte blok tussen <code>ARVIS_DIAG_B64_START</code> en <code>ARVIS_DIAG_B64_END</code> heeft geplakt.");
+        "<strong>Geen herkenbaar ARVIS-diagnoserapport gevonden.</strong> Plak het volledige " +
+        "<strong>ARVIS DIAGNOSE RAPPORT</strong> (met of zonder <code>ARVIS_DIAG_B64</code>-blok), " +
+        "of upload een .txt/.log-bestand van het rapport.");
     } finally {
       analyzeBtn.disabled = false;
       analyzeBtn.textContent = "Analyseer Rapport";
