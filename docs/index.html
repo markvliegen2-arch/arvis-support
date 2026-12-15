@@ -114,6 +114,36 @@
     background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px;
     padding: 12px; overflow: auto; font-size: 0.78rem; max-height: 420px; border-radius: var(--radius);
   }
+  .plan-item {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 10px 14px; margin: 8px 0; font-size: 0.92rem;
+  }
+  .plan-badge {
+    display: inline-block; padding: 2px 10px; border-radius: 999px;
+    font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em;
+  }
+  .plan-badge.charge { background: var(--ok); color: #06281c; }
+  .plan-badge.discharge { background: var(--warn); color: #2e1d00; }
+  .plan-badge.wp { background: #6366f1; color: #fff; }
+  .plan-badge.other { background: var(--panel); border: 1px solid var(--line-strong); color: var(--muted); }
+  .bar-row { display: grid; grid-template-columns: 150px 1fr 100px; gap: 10px; align-items: center; margin: 8px 0; font-size: 0.9rem; }
+  .bar-track { height: 12px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+  .bar-fill { height: 100%; background: var(--accent); border-radius: 999px; }
+  .bar-fill.worst { background: var(--bad); }
+  .bar-fill.best { background: var(--warn); }
+  .mini-stat {
+    display: inline-block; background: var(--panel-2); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 8px 12px; margin: 4px 6px 4px 0; font-size: 0.88rem;
+  }
+  .faq-item {
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 12px 16px; margin-top: 12px;
+  }
+  .faq-item summary { cursor: pointer; font-weight: 600; color: var(--text); }
+  .faq-body { color: var(--muted); margin-top: 8px; font-size: 0.94rem; }
+  .faq-body ul { margin: 6px 0; padding-left: 20px; }
+  .faq-item { margin-top: 12px; }
   .warnings { margin: 14px 0 0; padding-left: 20px; }
   .warnings li { margin: 4px 0; }
   .hidden { display: none; }
@@ -146,6 +176,7 @@
       <button id="copyBtn" type="button" class="secondary" disabled>Kopieer complete AI-analyse prompt</button>
       <a class="ticket-link" id="ticketLink" href="https://github.com/markvliegen2-arch/arvis-support/issues/new?template=support.yml" target="_blank" rel="noopener">Open GitHub Support Ticket</a>
     </div>
+    <div id="ticketInfo" class="alert warn hidden" role="status"></div>
     <div id="message" class="hidden"></div>
     <div id="aiShortcuts" class="row hidden">
       <a class="ticket-link" href="https://chatgpt.com/" target="_blank" rel="noopener">Open ChatGPT</a>
@@ -165,6 +196,59 @@
       <pre id="rawJson"></pre>
     </details>
     <p class="hint">Stap 3: klik op <strong>Kopieer complete AI-analyse prompt</strong> en plak de prompt in elke AI-chat — of open direct een GitHub Support Ticket.</p>
+  </section>
+
+  <section class="card hidden" id="planCard">
+    <h2>Geplande Blokken &amp; 9 MPC-Scenario's</h2>
+    <h3>Geplande Actieblokken</h3>
+    <div id="planBlocks"></div>
+    <h3>9 MPC-Scenario's &amp; Winstzekerheid</h3>
+    <div id="mpcSummary"></div>
+  </section>
+
+  <section class="card" id="faq">
+    <h2>Veelgestelde Vragen &amp; Snelle Hardware-Check</h2>
+
+    <details class="faq-item">
+      <summary>1. Waarom ontlaadt mijn batterij nu niet? (Discharge-blokkade &amp; Leermodus)</summary>
+      <div class="faq-body">
+        <p>ARVIS houdt bewust een veilige ondergrens aan (`e_min` + hysterese): onder die grens blijft er altijd reserve in de accu, zodat u niet onverwacht zonder stroom zit en de accu niet onnodig diep ontladen wordt. Is de SoC rond die ondergrens, dan kan het ontladen tijdelijk geblokkeerd zijn.</p>
+        <p>Daarnaast is er een leermodus: zolang er nog minder dan <strong>48 leeruren</strong> of <strong>15 kWh</strong> doorvoer is opgebouwd, leert ARVIS uw huis en accu kennen en stuurt hij voorzichtiger. Dat is normaal en gaat vanzelf over.</p>
+      </div>
+    </details>
+
+    <details class="faq-item">
+      <summary>2. GoodWe / Huawei / SolarEdge: Hardware-test faalt</summary>
+      <div class="faq-body">
+        <p>Controleer in de app van uw omvormer:</p>
+        <ul>
+          <li>Zet <strong>externe EMS-sturing / Modbus TCP</strong> aan, zodat ARVIS de omvormer mag aansturen.</li>
+          <li>Controleer dat de omvormer <strong>niet</strong> op <strong>"Self-Use lock"</strong> (of een vergelijkbare vergrendeling) staat.</li>
+          <li>Controleer dat omvormer en ARVIS op hetzelfde netwerk zitten en bereikbaar zijn.</li>
+        </ul>
+      </div>
+    </details>
+
+    <details class="faq-item">
+      <summary>3. HomeWizard P1-meter wordt niet gevonden</summary>
+      <div class="faq-body">
+        <p>Zet in de <strong>HomeWizard Energy-app</strong> onder <em>Meters → P1 Meter</em> de optie <strong>"Lokale API"</strong> aan. Zonder lokale API kan ARVIS de P1-meter niet uitlezen.</p>
+      </div>
+    </details>
+
+    <details class="faq-item">
+      <summary>4. Waarom schakelt ARVIS niet elke minuut om? (Anti-pendel beveiliging)</summary>
+      <div class="faq-body">
+        <p>ARVIS hanteert minimale houdtijden van grofweg <strong>15–45 minuten</strong> per gekozen richting (laden of ontladen). Dat anti-pendelgedrag voorkomt dat de omvormer en de warmtepomp voortdurend heen en weer schakelen — dat voorkomt slijtage en onnodig energieverbruik. Het is dus bescherming, geen storing.</p>
+      </div>
+    </details>
+
+    <details class="faq-item">
+      <summary>5. Privacy &amp; Offline werking</summary>
+      <div class="faq-body">
+        <p>Zowel ARVIS als dit supportportaal draaien <strong>100% lokaal</strong>: er is geen cloud-opslag en uw rapporten worden niet naar een server gestuurd. Deze pagina leest het rapport alleen in uw eigen browser uit; pas als u zelf een ticket opent of de AI-prompt naar een AI-chat plakt, verlaat de tekst uw toestel — en alleen op uw eigen initiatief.</p>
+      </div>
+    </details>
   </section>
 
   <footer>ARVIS Home Energy Management System — supportportaal</footer>
@@ -283,6 +367,11 @@ de werking.
   var warningsEl = document.getElementById("warningsList");
   var rawJsonEl = document.getElementById("rawJson");
   var aiShortcutsEl = document.getElementById("aiShortcuts");
+  var ticketLinkEl = document.getElementById("ticketLink");
+  var ticketInfoEl = document.getElementById("ticketInfo");
+  var planCardEl = document.getElementById("planCard");
+  var planBlocksEl = document.getElementById("planBlocks");
+  var mpcSummaryEl = document.getElementById("mpcSummary");
 
   function showMessage(kind, html) {
     messageEl.className = "alert " + kind;
@@ -574,6 +663,226 @@ de werking.
     return { fields: fields, count: Object.keys(fields).length };
   }
 
+  // --- Geplande blokken & MPC-scenario's ---
+
+  function pickKey(obj, candidates) {
+    if (!obj || typeof obj !== "object") return undefined;
+    var keys = Object.keys(obj);
+    for (var c = 0; c < candidates.length; c++) {
+      for (var k = 0; k < keys.length; k++) {
+        if (keys[k].toLowerCase() === candidates[c].toLowerCase()) return obj[keys[k]];
+      }
+    }
+    return undefined;
+  }
+
+  function actionClass(actionText) {
+    var a = String(actionText || "").toLowerCase();
+    if (/(wp_|warmtepomp|heatpump|heat_pump)/.test(a)) return "wp";
+    if (/(discharge|ontlad|ontladen|leeg)/.test(a)) return "discharge";
+    if (/(charge|laden|laad|opladen)/.test(a)) return "charge";
+    return "other";
+  }
+
+  function formatPowerW(w) {
+    return w === null || w === undefined || isNaN(w) ? null : Math.round(w) + " W";
+  }
+
+  function parseBlockLine(line) {
+    var timeM = String(line).match(/\d{1,2}:\d{2}\s*(?:[-\u2013\u2014]|tot)\s*\d{1,2}:\d{2}/i);
+    var time = timeM ? timeM[0] : null;
+    var actM = String(line).match(/wp_[a-z_]+|warmtepomp|heatpump|charge|discharge|idle|laden|ontladen/i);
+    var action = actM ? actM[0] : null;
+    var powM = String(line).match(/(\d+(?:[.,]\d+)?)\s*(kW|W)\b/i);
+    var power = null;
+    if (powM) {
+      var n = parseFloat(powM[1].replace(",", "."));
+      power = powM[2].toLowerCase() === "kw" ? formatPowerW(n * 1000) : formatPowerW(n);
+    }
+    var priceM = String(line).match(/(\d+(?:[.,]\d+)?)\s*(?:\u20ac\/kWh|\/kWh|eur\/kwh)/i) ||
+                 String(line).match(/\u20ac\s*(\d+(?:[.,]\d+)?)/);
+    var price = priceM ? "\u20ac" + priceM[1].replace(",", ".") + "/kWh" : null;
+    return { time: time, device: null, action: action, power: power, price: price, raw: String(line).trim() };
+  }
+
+  function normalizeBlock(item) {
+    if (typeof item === "string") return parseBlockLine(item);
+    if (!item || typeof item !== "object") return null;
+    var time = pickKey(item, ["time", "tijdvak", "period", "slot", "from_to", "range"]) ||
+               pickKey(item, ["start", "van"]);
+    var end = pickKey(item, ["end", "tot", "until"]);
+    if (time && end && String(time).indexOf("-") < 0) time = String(time) + "-" + String(end);
+    var kw = firstNumber(pickKey(item, ["power_kw", "vermogen_kw"]));
+    var w = firstNumber(pickKey(item, ["power_w", "vermogen_w", "power", "vermogen"]));
+    var power = kw !== null ? formatPowerW(kw * 1000) : (w !== null ? formatPowerW(w) : null);
+    var priceVal = pickKey(item, ["price_eur_kwh", "stroomprijs", "price", "prijs"]);
+    var price = null;
+    if (priceVal !== undefined && priceVal !== null && priceVal !== "") {
+      var pn = firstNumber(priceVal);
+      price = pn !== null && typeof priceVal === "number" ? "\u20ac" + pn + "/kWh" : String(priceVal);
+    }
+    var action = pickKey(item, ["action", "actie", "mode", "type"]);
+    var device = pickKey(item, ["device", "apparaat"]);
+    return {
+      time: time ? String(time) : null,
+      device: device ? String(device) : null,
+      action: action ? String(action) : null,
+      power: power,
+      price: price,
+      raw: null
+    };
+  }
+
+  function collectPlannedBlocks(data) {
+    var source = findKey(data, ["planned_blocks", "geplande_blokken", "actuator_blocks", "planned_actions", "schedule", "blocks"]);
+    var blocks = [];
+    if (Array.isArray(source)) {
+      source.slice(0, 12).forEach(function (item) {
+        var b = normalizeBlock(item);
+        if (b) blocks.push(b);
+      });
+    }
+    if (!blocks.length && reportEl && reportEl.value) {
+      var lines = String(reportEl.value).split(/\r\n|\r|\n/);
+      var inSection = false;
+      for (var i = 0; i < lines.length && blocks.length < 12; i++) {
+        var line = lines[i].trim();
+        if (!inSection) {
+          if (/geplande blokken/i.test(line)) inSection = true;
+          continue;
+        }
+        if (!line) continue;
+        if (/^===/.test(line)) break;
+        if (/^(versie|actie|gezondheid|batterij|soc|driver|profiel|waarschuwing|status-sleutels)\b/i.test(line)) break;
+        blocks.push(parseBlockLine(line));
+      }
+    }
+    return blocks;
+  }
+
+  function normalizeScenarios(data) {
+    var source = findKey(data, ["mpc_scenarios", "scenario_results", "scenario_outcomes", "scenarios", "mpc"]);
+    var entries = [];
+    function numericOf(obj) {
+      if (typeof obj === "number") return obj;
+      if (!obj || typeof obj !== "object") return firstNumber(obj);
+      var keys = ["profit_eur", "winst", "profit", "opbrengst", "value", "score", "cost", "kosten", "resultaat"];
+      for (var i = 0; i < keys.length; i++) {
+        var v = firstNumber(pickKey(obj, [keys[i]]));
+        if (v !== null) return v;
+      }
+      return null;
+    }
+    if (Array.isArray(source)) {
+      source.slice(0, 12).forEach(function (item, idx) {
+        var label = (item && typeof item === "object")
+          ? (pickKey(item, ["name", "naam", "label", "scenario", "id"]) || ("Scenario " + (idx + 1)))
+          : ("Scenario " + (idx + 1));
+        entries.push({ label: String(label), value: numericOf(item) });
+      });
+    } else if (source && typeof source === "object") {
+      Object.keys(source).slice(0, 12).forEach(function (key) {
+        entries.push({ label: key, value: numericOf(source[key]) });
+      });
+    }
+    return entries;
+  }
+
+  function renderPlan(data) {
+    var blocks = collectPlannedBlocks(data);
+    if (blocks.length) {
+      planBlocksEl.innerHTML = blocks.map(function (b) {
+        var cls = actionClass(b.action || b.raw || "");
+        var actionText = b.action || (cls === "other" ? "\u2014" : cls);
+        var main = [
+          b.time ? "<strong>" + escapeHtml(fixEpochDates(b.time)) + "</strong>" : "",
+          b.device ? escapeHtml(b.device) : "",
+          b.raw && !b.action ? escapeHtml(fmt(b.raw)) : ""
+        ].filter(Boolean).join(" \u00b7 ");
+        var meta = [
+          b.power ? escapeHtml(b.power) : "",
+          b.price ? escapeHtml(b.price) : ""
+        ].filter(Boolean).join(" \u00b7 ");
+        return '<div class="plan-item"><span>' + (main || "\u2014") + "</span>" +
+          '<span class="plan-badge ' + cls + '">' + escapeHtml(actionText) + "</span>" +
+          (meta ? "<span>" + meta + "</span>" : "") + "</div>";
+      }).join("");
+    } else {
+      planBlocksEl.innerHTML = '<p class="hint">Geen geplande blokken gevonden in dit rapport.</p>';
+    }
+
+    var scenarios = normalizeScenarios(data);
+    var htmlParts = [];
+    var numeric = scenarios.filter(function (s) { return s.value !== null; }).map(function (s) { return s.value; });
+    if (scenarios.length) {
+      var min = Math.min.apply(null, numeric.length ? numeric : [0]);
+      var max = Math.max.apply(null, numeric.length ? numeric : [0]);
+      htmlParts.push(scenarios.map(function (s) {
+        var width = 8;
+        if (s.value !== null) width = max === min ? 50 : Math.round(8 + ((s.value - min) / (max - min)) * 92);
+        var cls = /worst|slecht|min/i.test(s.label) ? " worst" : (/best|beste|max/i.test(s.label) ? " best" : "");
+        var valText = s.value !== null ? String(Math.round(s.value * 100) / 100) : "\u2014";
+        return '<div class="bar-row"><span>' + escapeHtml(s.label) + "</span>" +
+          '<div class="bar-track"><div class="bar-fill' + cls + '" style="width:' + width + '%"></div></div>' +
+          "<span>" + escapeHtml(valText) + "</span></div>";
+      }).join(""));
+      if (numeric.length >= 2) {
+        htmlParts.push('<span class="mini-stat">Winstspreiding (best \u2013 worst): \u20ac' +
+          String(Math.round((max - min) * 100) / 100) + "</span>");
+      }
+    }
+    var eta = findKey(data, ["battery_eta", "batterij_eta", "eta", "rendement", "efficiency"]);
+    if (eta !== undefined && eta !== null && eta !== "") {
+      htmlParts.push('<span class="mini-stat">Geleerd batterijrendement (eta): ' + escapeHtml(fmt(eta)) + "</span>");
+    }
+    var fleet = findKey(data, ["fleet_health_summary", "fleet_health"]);
+    if (fleet !== undefined && fleet !== null && fleet !== "") {
+      htmlParts.push('<span class="mini-stat">Fleet health: ' + escapeHtml(fmt(fleet)) + "</span>");
+    }
+    var thermal = findKey(data, ["thermal_twin_raw", "thermal_twin"]);
+    if (thermal !== undefined && thermal !== null && thermal !== "") {
+      htmlParts.push('<span class="mini-stat">Thermal twin: ' + escapeHtml(fmt(thermal)) + "</span>");
+    }
+    mpcSummaryEl.innerHTML = htmlParts.length
+      ? htmlParts.join("")
+      : '<p class="hint">Geen MPC-scenario\u2019s in dit rapport aanwezig.</p>';
+    planCardEl.classList.remove("hidden");
+  }
+
+  // --- GitHub-ticket: korte URL, volledige rapporttekst naar klembord ---
+  var TICKET_INFO = "GitHub Ticket wordt geopend \u2014 sleep uw gedownloade .txt-diagnosebestand in het ticket (of plak met Ctrl+V) zodat alle B64-gegevens meekomen.";
+
+  function buildTicketUrl() {
+    var base = "https://github.com/markvliegen2-arch/arvis-support/issues/new?template=support.yml";
+    if (!currentData) return base;
+    function val(candidates) { return fmt(findKey(currentData, candidates)); }
+    var versionLine = val(["version", "arvis_version", "versie"]);
+    var actionLine = val(["action", "actie", "current_action", "mode"]);
+    var title = "[Support] ARVIS" + (versionLine !== "\u2014" ? " " + versionLine : "") +
+                (actionLine !== "\u2014" ? " \u2014 " + actionLine : "");
+    title = title.slice(0, 80);
+    var bodyLines = [
+      "ARVIS Support Ticket",
+      "",
+      "Versie: " + versionLine,
+      "Actie: " + actionLine,
+      "Gezondheid: " + val(["health", "gezondheid", "health_status", "status"]),
+      "Batterij-temp: " + val(["battery_temp", "batterij_temp", "battery_temperature", "temp"]),
+      "SoC: " + val(["soc", "state_of_charge", "laadpercentage"]),
+      "Batterij-eta: " + val(["battery_eta", "batterij_eta", "eta", "eta_status"]),
+      "2R2C-twin: " + val(["2r2c_status", "2r2c", "2r2c_twin", "twin_status", "thermal_twin_status"]),
+      "",
+      "Let op: het volledige diagnoserapport (incl. ARVIS_DIAG_B64) is apart toegevoegd (klembord/bijlage) \u2014 zie hieronder."
+    ];
+    var body = bodyLines.join("\n");
+    var url = base + "&title=" + encodeURIComponent(title) + "&body=" + encodeURIComponent(body);
+    while (url.length > 3500 && body.length > 0) {
+      body = body.slice(0, Math.max(0, body.length - 300));
+      url = base + "&title=" + encodeURIComponent(title) + "&body=" + encodeURIComponent(body);
+    }
+    return url;
+  }
+
   function render(data) {
     var warnings = collectWarnings(data);
     var flat = JSON.stringify(data).toLowerCase();
@@ -686,6 +995,9 @@ de werking.
     warningsEl.innerHTML = warnings.length
       ? warnings.slice(-10).map(function (w) { return "<li>" + escapeHtml(fmt(w)) + "</li>"; }).join("")
       : "<li>Geen recente waarschuwingen in het rapport.</li>";
+
+    ticketLinkEl.href = buildTicketUrl();
+    renderPlan(data);
 
     rawJsonEl.textContent = currentPretty;
     resultCard.classList.remove("hidden");
@@ -866,6 +1178,19 @@ de werking.
       analyzeBtn.disabled = false;
       analyzeBtn.textContent = "Analyseer Rapport";
     }
+  });
+
+  // Ticket openen: volledige rapporttekst naar klembord, URL zelf blijft kort
+  // (alleen titel + 10-seconden samenvatting) zodat er nooit een 414 volgt.
+  ticketLinkEl.addEventListener("click", async function (e) {
+    e.preventDefault();
+    var full = String(reportEl.value || "").trim();
+    if (full && navigator.clipboard && navigator.clipboard.writeText) {
+      try { await navigator.clipboard.writeText(full); } catch (err) { /* klembord geweigerd: gebruiker plakt het bestand handmatig */ }
+    }
+    ticketInfoEl.textContent = TICKET_INFO;
+    ticketInfoEl.classList.remove("hidden");
+    window.open(buildTicketUrl(), "_blank", "noopener");
   });
 
   copyBtn.addEventListener("click", async function () {
