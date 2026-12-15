@@ -1,5 +1,7 @@
 # ARVIS Support
 
+> **1-klik Support Web-app:** <https://markvliegen2-arch.github.io/arvis-support/> — plak uw diagnoserapport, bekijk direct de status en kopieer met één klik de complete AI-analyse prompt. 100% lokaal in uw browser; er wordt niets verzonden.
+
 Welkom bij het ondersteuningportaal voor het **ARVIS Home Energy Management System**.
 
 Heeft u een vraag, ziet u iets onverwachts in uw ARVIS-installatie, of werkt er iets niet zoals verwacht? Dan helpen wij u graag verder. Om u snel en correct te kunnen helpen, hebben wij altijd het diagnoserapport van uw systeem nodig. Zonder dat rapport kunnen wij uw situatie niet goed beoordelen.
