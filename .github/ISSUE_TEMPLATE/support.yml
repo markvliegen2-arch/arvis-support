@@ -1,0 +1,33 @@
+name: ARVIS Support
+description: Vraag support voor ARVIS Home Energy Management System — diagnoserapport verplicht
+title: "[Support] "
+labels: ["support"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Bedankt voor uw aanvraag! Vul beide verplichte velden in. Een ticket zonder geldig **ARVIS DIAGNOSE RAPPORT** (inclusief het `ARVIS_DIAG_B64`-blok) wordt automatisch gesloten.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Korte omschrijving van uw vraag of observatie
+      description: Beschrijf in een paar zinnen wat uw vraag is of wat u heeft gezien.
+      placeholder: Bijvoorbeeld "Accu laadt niet op ondanks zonnige dag" of "Onverwachte melding in de app"
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnose-rapport
+    attributes:
+      label: ARVIS DIAGNOSE RAPPORT (verplicht)
+      description: Plak hier het volledige diagnoserapport, inclusief het blok tussen `=== ARVIS_DIAG_B64_START ===` en `=== ARVIS_DIAG_B64_END ===`.
+      placeholder: |
+        === ARVIS DIAGNOSE RAPPORT ===
+        ...
+        === ARVIS_DIAG_B64_START ===
+        ...
+        === ARVIS_DIAG_B64_END ===
+      render: text
+    validations:
+      required: true

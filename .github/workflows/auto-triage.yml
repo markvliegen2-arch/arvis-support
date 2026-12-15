@@ -1,0 +1,67 @@
+name: ARVIS Auto-Triage
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  issues: write
+
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Repository uitchecken
+        uses: actions/checkout@v4
+
+      - name: Issue-body analyseren
+        id: analyze
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: python3 scripts/analyze_diag.py
+
+      - name: Samenvatting als reactie plaatsen
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >-
+          gh issue comment "${{ github.event.issue.number }}"
+          --body-file report_summary.md
+          --repo "${{ github.repository }}"
+
+      # --- Optioneel: volledige AI-analyse ---
+      # Zet een van onderstaande stappen aan door het secret te definiëren
+      # (Settings -> Secrets and variables -> Actions) en de `if:` te activeren.
+      # Voorbeeld met OpenAI:
+      #
+      # - name: Volledige AI-analyse (OpenAI)
+      #   if: ${{ secrets.OPENAI_API_KEY != '' && steps.analyze.outputs.valid == 'true' }}
+      #   env:
+      #     GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      #     OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      #     ISSUE_BODY: ${{ github.event.issue.body }}
+      #   run: |
+      #     # Roep hier uw analyse-script/-API aan met $OPENAI_API_KEY
+      #     # en plaats het resultaat met `gh issue comment`.
+      #     :
+      #
+      # Voorbeeld met Anthropic:
+      #
+      # - name: Volledige AI-analyse (Anthropic)
+      #   if: ${{ secrets.ANTHROPIC_API_KEY != '' && steps.analyze.outputs.valid == 'true' }}
+      #   env:
+      #     GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      #     ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      #     ISSUE_BODY: ${{ github.event.issue.body }}
+      #   run: |
+      #     # Roep hier uw analyse-script/-API aan met $ANTHROPIC_API_KEY
+      #     # en plaats het resultaat met `gh issue comment`.
+      #     :
+
+      - name: Ticket sluiten als diagnoserapport ontbreekt
+        if: ${{ steps.analyze.outputs.valid == 'false' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >-
+          gh issue close "${{ github.event.issue.number }}"
+          --reason "not planned"
+          --repo "${{ github.repository }}"
