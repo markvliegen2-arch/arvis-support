@@ -144,6 +144,15 @@
   .faq-body { color: var(--muted); margin-top: 8px; font-size: 0.94rem; }
   .faq-body ul { margin: 6px 0; padding-left: 20px; }
   .faq-item { margin-top: 12px; }
+  .hw-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .hw-item {
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 12px 14px; min-width: 0; overflow-wrap: anywhere;
+  }
+  .hw-item strong { color: var(--text); }
+  .hw-item p { color: var(--muted); font-size: 0.92rem; margin: 6px 0 0; }
+  .hw-cat-badge { vertical-align: middle; margin-left: 8px; }
+  @media (max-width: 640px) { .hw-grid { grid-template-columns: minmax(0, 1fr); } }
   .warnings { margin: 14px 0 0; padding-left: 20px; }
   .warnings li { margin: 4px 0; }
   .hidden { display: none; }
@@ -204,6 +213,71 @@
     <div id="planBlocks"></div>
     <h3>9 MPC-Scenario's &amp; Winstzekerheid</h3>
     <div id="mpcSummary"></div>
+  </section>
+
+  <section class="card" id="hardware">
+    <h2>Ondersteunde Hardware &amp; Merk-Specifieke Valkuilen</h2>
+
+    <h3>P1-Meter <span class="pill ok hw-cat-badge">Vereist</span></h3>
+    <div class="hw-grid">
+      <div class="hw-item">
+        <strong>HomeWizard P1</strong>
+        <p>Schakel <strong>Lokale API</strong> in de HomeWizard Energy-app in, anders kan ARVIS de meter niet uitlezen.</p>
+      </div>
+      <div class="hw-item">
+        <strong>SlimmeLezer / ESPHome P1</strong>
+        <p>Lokale P1-uitlezing via ESPHome; zorg voor een stabiele WiFi-verbinding.</p>
+      </div>
+      <div class="hw-item">
+        <strong>DSMR Reader</strong>
+        <p>Zorg dat de verversing ≤ 10 seconden is, zodat ARVIS actueel kan sturen.</p>
+      </div>
+    </div>
+
+    <h3>Thuisbatterij &amp; Hybride Omvormer <span class="pill ok hw-cat-badge">Vereist</span></h3>
+    <p class="hint">Lokale Modbus/API nodig — geen trage cloud-polling.</p>
+    <div class="hw-grid">
+      <div class="hw-item">
+        <strong>GoodWe</strong>
+        <p>Modbus TCP / externe EMS-sturing aanzetten en de <strong>Self-Use lock</strong> uitzetten.</p>
+      </div>
+      <div class="hw-item">
+        <strong>Victron (Cerbo GX / Venus OS)</strong>
+        <p>Modbus TCP inschakelen op poort 502 en de ESS-modus op <strong>External Control</strong> zetten.</p>
+      </div>
+      <div class="hw-item">
+        <strong>Huawei (Luna2000 / SUN2000)</strong>
+        <p>Modbus TCP via dongle of RS485 actief houden. Let op: de standaard cloud-integratie heeft 5 min vertraging en is ongeschikt voor live sturing.</p>
+      </div>
+      <div class="hw-item">
+        <strong>SolarEdge</strong>
+        <p>Modbus TCP inschakelen in SetApp; let op de eenheid (kW vs W) en zet <strong>Storage Control Mode = Remote Control</strong>.</p>
+      </div>
+      <div class="hw-item">
+        <strong>Enphase (IQ Battery)</strong>
+        <p>Lokale Envoy-integratie met lokale token-toegang vereist.</p>
+      </div>
+      <div class="hw-item">
+        <strong>Sessy / Marstek</strong>
+        <p>Lokale API / Modbus-integratie inschakelen.</p>
+      </div>
+    </div>
+
+    <h3>Warmtepomp &amp; EV-lader <span class="pill warn hw-cat-badge">Optioneel / Zelflerend</span></h3>
+    <div class="hw-grid">
+      <div class="hw-item">
+        <strong>Warmtepompen (Daikin Altherma, Nibe, Vaillant, Quatt, Mitsubishi)</strong>
+        <p>Werkt via P1-piekdetectie (zelflerend) én optionele climate/SG-Ready/Modbus-sturing in HA.</p>
+      </div>
+      <div class="hw-item">
+        <strong>EV-laders (Easee, Zaptec, Wallbox)</strong>
+        <p>Lokale stroomlimiet-entiteit (Ampère) vereist; voorkom dubbele "slim laden"-schema's in de app van de laadpaal zelf.</p>
+      </div>
+    </div>
+
+    <div class="alert warn">
+      <strong>Belangrijke valkuil:</strong> Zet eigen slim-laden of tijdschema's in de app van uw omvormer, laadpaal of energieleverancier <strong>UIT</strong> zodra ARVIS actief stuurt, zodat twee systemen elkaar niet tegenwerken.
+    </div>
   </section>
 
   <section class="card" id="faq">
