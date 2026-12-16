@@ -458,51 +458,62 @@ de werking.
     messageEl.innerHTML = "";
   }
 
-  // Decodeert base64 -> bytes -> zlib/deflate -> UTF-8 tekst.
-  // Robuust tegen \r\n, spaties, tabs, marker-resten én URL-safe tekens
-  // (- en _): eerst alles behalve base64-tekens strippen, -_ terugzetten naar
-  // +/, bestaande padding weggooien en daarna tot een veelvoud van 4 aanvullen.
-  async function decodePayload(raw) {
-    var clean = String(raw || "")
+  // Decodeert een ARVIS_DIAG_B64-blok volledig lokaal en zonder externe
+  // afhankelijkheden (geen pako/CDN): base64 schoonmaken (whitespace en
+  // niet-base64 eruit, URL-safe -_ naar +/), padding aanvullen, atob() naar
+  // bytes, dan via de ingebouwde DecompressionStream uitpakken. Python's
+  // zlib.compress() is een RFC 1950-stream -> 'deflate' in de browser;
+  // 'deflate-raw' is de vangnet-fallback. Retourneert het geparste JSON-object.
+  async function decodeB64Zlib(b64String) {
+    var clean = String(b64String || "")
       .replace(/[^A-Za-z0-9+/=_-]/g, "")
       .replace(/-/g, "+")
       .replace(/_/g, "/")
       .replace(/=+$/, "");
     if (!clean || clean.length % 4 === 1) throw new Error("Ongeldige base64-lengte");
     while (clean.length % 4 !== 0) clean += "=";
+
+    function errorDetail(err) {
+      if (!err) return "onbekend";
+      var m = err.message ? String(err.message).trim() : "";
+      if (m) return m;
+      return err.name ? String(err.name) : String(err);
+    }
+
     var binary;
     try {
       binary = atob(clean);
     } catch (err) {
-      throw new Error("Ongeldige base64");
+      throw new Error("Ongeldige base64 (" + errorDetail(err) + ")");
     }
     var bytes = new Uint8Array(binary.length);
     for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
 
-    var formats = ["deflate", "deflate-raw"];
+    async function inflateText(format) {
+      return await new Response(
+        new Blob([bytes]).stream().pipeThrough(new DecompressionStream(format))
+      ).text();
+    }
+
+    var text = null;
     var lastError = null;
+    var formats = ["deflate", "deflate-raw"];
     for (var f = 0; f < formats.length; f++) {
       try {
-        var stream = new DecompressionStream(formats[f]);
-        var writer = stream.writable.getWriter();
-        var reader = stream.readable.getReader();
-        var decoder = new TextDecoder();
-        var writePromise = writer.write(bytes).then(function () { return writer.close(); });
-        writePromise.catch(function () {}); // fout wordt hieronder via await afgehandeld
-        var text = "";
-        while (true) {
-          var chunk = await reader.read();
-          if (chunk.done) break;
-          text += decoder.decode(chunk.value, { stream: true });
-        }
-        await writePromise;
-        text += decoder.decode();
-        return text;
+        text = await inflateText(formats[f]);
+        break;
       } catch (err) {
         lastError = err;
       }
     }
-    throw lastError || new Error("Uitpakken mislukt");
+    if (text === null) {
+      throw new Error("Uitpakken mislukt (" + errorDetail(lastError) + ")");
+    }
+    try {
+      return JSON.parse(text);
+    } catch (err) {
+      throw new Error("Uitgepakte data is geen JSON (" + errorDetail(err) + ")");
+    }
   }
 
   // Zoekt (case-insensitief) naar een sleutel in geneste objecten/arrays.
@@ -1285,7 +1296,7 @@ de werking.
     analyzeBtn.disabled = true;
     analyzeBtn.textContent = "Bezig met analyseren \u2026";
 
-    function finishWithFallback(sourceText, reason) {
+    function finishWithFallback(sourceText, reason, detail) {
       var parsed = parseReadableReport(sourceText);
       var hasArvis = /ARVIS/i.test(sourceText);
       if (!parsed || (parsed.count === 0 && !hasArvis)) return false;
@@ -1296,7 +1307,8 @@ de werking.
         showMessage("success",
           "<strong>B64-blok kon niet worden uitgepakt — leesbare tekst gebruikt.</strong> " +
           "De statuskaart is automatisch gevuld uit de tekst van het rapport. " +
-          "De knop <strong>Kopieer complete AI-analyse prompt</strong> bevat het volledige rapport.");
+          "De knop <strong>Kopieer complete AI-analyse prompt</strong> bevat het volledige rapport." +
+          (detail ? " <small>(reden: " + escapeHtml(detail) + ")</small>" : ""));
       } else {
         showMessage("success",
           "<strong>Geen ARVIS_DIAG_B64-blok gevonden — leesbare tekst gebruikt.</strong> " +
@@ -1309,11 +1321,9 @@ de werking.
 
     try {
       var payload = extractB64Payload(text);
-      var decompressedText = null;
       if (payload !== null) {
         try {
-          decompressedText = await decodePayload(payload);
-          var parsedData = JSON.parse(decompressedText);
+          var parsedData = await decodeB64Zlib(payload);
           if (parsedData && typeof parsedData === "object") {
             currentData = parsedData;
             currentPretty = JSON.stringify(currentData, null, 2);
@@ -1325,8 +1335,10 @@ de werking.
           throw new Error("Geen JSON-object in het B64-blok");
         } catch (err) {
           // decompressie/parse mislukt -> slimme tekstfallback hieronder
-          var source = decompressedText ? decompressedText + "\n" + text : text;
-          if (finishWithFallback(source, "b64")) return;
+          var detail = err && err.message && String(err.message).trim()
+            ? String(err.message).slice(0, 160)
+            : (err && err.name ? String(err.name) : "onbekend");
+          if (finishWithFallback(text, "b64", detail)) return;
           resultCard.classList.add("hidden");
           copyBtn.disabled = true;
           currentData = null;
@@ -1334,7 +1346,8 @@ de werking.
           showMessage("error",
             "<strong>Het rapport kon niet worden uitgepakt en bevat geen leesbare ARVIS-status.</strong> " +
             "Controleer of u het volledige, ongekorte rapport heeft geplakt (inclusief het blok tussen " +
-            "<code>ARVIS_DIAG_B64_START</code> en <code>ARVIS_DIAG_B64_END</code>), of plak een .txt/.log-bestand.");
+            "<code>ARVIS_DIAG_B64_START</code> en <code>ARVIS_DIAG_B64_END</code>), of plak een .txt/.log-bestand. " +
+            "<small>(reden: " + escapeHtml(detail) + ")</small>");
           return;
         }
       }
