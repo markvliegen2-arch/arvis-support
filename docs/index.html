@@ -459,10 +459,15 @@ de werking.
   }
 
   // Decodeert base64 -> bytes -> zlib/deflate -> UTF-8 tekst.
-  // Robuust tegen \r\n, spaties, tabs en marker-resten rond het blok:
-  // alleen echte base64-tekens blijven over, de padding wordt opnieuw opgebouwd.
-  async function decodePayload(payload) {
-    var clean = String(payload || "").replace(/[^A-Za-z0-9+/]/g, "");
+  // Robuust tegen \r\n, spaties, tabs, marker-resten én URL-safe tekens
+  // (- en _): eerst alles behalve base64-tekens strippen, -_ terugzetten naar
+  // +/, bestaande padding weggooien en daarna tot een veelvoud van 4 aanvullen.
+  async function decodePayload(raw) {
+    var clean = String(raw || "")
+      .replace(/[^A-Za-z0-9+/=_-]/g, "")
+      .replace(/-/g, "+")
+      .replace(/_/g, "/")
+      .replace(/=+$/, "");
     if (!clean || clean.length % 4 === 1) throw new Error("Ongeldige base64-lengte");
     while (clean.length % 4 !== 0) clean += "=";
     var binary;
@@ -479,23 +484,19 @@ de werking.
     for (var f = 0; f < formats.length; f++) {
       try {
         var stream = new DecompressionStream(formats[f]);
-        var decompressed = stream.pipeThrough(new TextEncoderStream());
-        var writer = decompressed.writable.getWriter();
-        var reader = decompressed.readable.getReader();
-        var pending = writer.write(bytes);
+        var writer = stream.writable.getWriter();
+        var reader = stream.readable.getReader();
+        var decoder = new TextDecoder();
+        var writePromise = writer.write(bytes).then(function () { return writer.close(); });
+        writePromise.catch(function () {}); // fout wordt hieronder via await afgehandeld
         var text = "";
-        var reading;
-        var pump = (async function () {
-          while (true) {
-            var chunk = await reader.read();
-            if (chunk.done) break;
-            text += chunk.value;
-          }
-        })();
-        pump.catch(function () {}); // voorkom unhandled rejection; echte fout volgt via writer/await hieronder
-        await pending;
-        await writer.close();
-        await pump;
+        while (true) {
+          var chunk = await reader.read();
+          if (chunk.done) break;
+          text += decoder.decode(chunk.value, { stream: true });
+        }
+        await writePromise;
+        text += decoder.decode();
         return text;
       } catch (err) {
         lastError = err;
@@ -617,14 +618,11 @@ de werking.
     return badges;
   }
 
-  // Haalt het B64-blok eruit, ook als de ===-markeringen of regeleindes afwijken.
+  // Strikt: payload tussen de ===-markers. [\s\S]*? dekt \r\n en meerregelige
+  // payloads; alles ná ARVIS_DIAG_B64_END wordt genegeerd.
   function extractB64Payload(text) {
-    var startToken = "ARVIS_DIAG_B64_START";
-    var endToken = "ARVIS_DIAG_B64_END";
-    var startIdx = text.indexOf(startToken);
-    var endIdx = text.indexOf(endToken);
-    if (startIdx < 0 || endIdx < 0 || endIdx <= startIdx) return null;
-    return text.slice(startIdx + startToken.length, endIdx);
+    var m = String(text || "").match(/=== ARVIS_DIAG_B64_START ===([\s\S]*?)=== ARVIS_DIAG_B64_END ===/);
+    return m ? m[1] : null;
   }
 
   function cleanLabelValue(s) {
@@ -1198,7 +1196,9 @@ de werking.
     reportEl.select();
   }
 
-  // Bestand (upload of drag & drop) lokaal inlezen en direct analyseren.
+  // Bestand (upload of drag & drop): volledige inhoud direct lokaal inladen
+  // en meteen analyseren — bewust zónder eerst een klembord-check te doen
+  // (bestandsinhoud is compleet, in tegenstelling tot mobiel gekopieerde tekst).
   function readReportFile(file) {
     if (!file) return;
     clearMessage();
