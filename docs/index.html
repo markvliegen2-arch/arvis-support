@@ -135,6 +135,19 @@
   .mini-stat {
     display: inline-block; background: var(--panel-2); border: 1px solid var(--line);
     border-radius: var(--radius); padding: 8px 12px; margin: 4px 6px 4px 0; font-size: 0.88rem;
+    max-width: 100%; overflow-wrap: anywhere; word-break: break-word;
+  }
+  .mpc-kv { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 8px 0; }
+  .kv-row {
+    display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between;
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 8px 12px; font-size: 0.9rem; min-width: 0;
+    overflow-wrap: anywhere; word-break: break-word;
+  }
+  .kv-row span { color: var(--muted); }
+  .kv-row strong { color: var(--text); text-align: right; overflow-wrap: anywhere; }
+  @media (max-width: 560px) {
+    .bar-row { grid-template-columns: minmax(0, 110px) minmax(0, 1fr) minmax(0, 76px); font-size: 0.82rem; }
   }
   .faq-item {
     background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius);
@@ -844,7 +857,7 @@ de werking.
   }
 
   function normalizeScenarios(data) {
-    var source = findKey(data, ["mpc_scenarios", "scenario_results", "scenario_outcomes", "scenarios", "mpc"]);
+    var source = findKey(data, ["mpc_scenarios", "scenario_results", "scenario_outcomes", "scenarios"]);
     var entries = [];
     function numericOf(obj) {
       if (typeof obj === "number") return obj;
@@ -871,6 +884,48 @@ de werking.
     return entries;
   }
 
+  function findObjectWithKeys(data, keys) {
+    if (Array.isArray(data)) {
+      for (var i = 0; i < data.length; i++) {
+        var hit = findObjectWithKeys(data[i], keys);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (data && typeof data === "object") {
+      var own = Object.keys(data);
+      for (var k = 0; k < keys.length; k++) {
+        for (var j = 0; j < own.length; j++) {
+          if (own[j].toLowerCase() === keys[k].toLowerCase()) return data;
+        }
+      }
+      for (var v = 0; v < own.length; v++) {
+        var nested = findObjectWithKeys(data[own[v]], keys);
+        if (nested) return nested;
+      }
+    }
+    return null;
+  }
+
+  function kvRowsFrom(obj, preferredKeys, maxRows) {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return "";
+    var rows = [], seen = {};
+    function pushRow(key) {
+      var val = pickKey(obj, [key]);
+      if (val === undefined || val === null || val === "" || typeof val === "object") return;
+      var actual = Object.keys(obj).filter(function (k) { return k.toLowerCase() === key.toLowerCase(); })[0];
+      if (!actual || seen[actual]) return;
+      seen[actual] = true;
+      rows.push([actual, val]);
+    }
+    (preferredKeys || []).forEach(pushRow);
+    Object.keys(obj).forEach(function (key) { if (rows.length < (maxRows || 8)) pushRow(key); });
+    return rows.slice(0, maxRows || 8).map(function (r) {
+      return '<div class="kv-row"><span>' + escapeHtml(r[0]) + "</span><strong>" +
+        escapeHtml(fmt(r[1])) + "</strong></div>";
+    }).join("");
+  }
+
   function renderPlan(data) {
     var blocks = collectPlannedBlocks(data);
     if (blocks.length) {
@@ -895,6 +950,15 @@ de werking.
     }
 
     var scenarios = normalizeScenarios(data);
+    if (!scenarios.length) {
+      var thermalForScenarios = findKey(data, ["thermal_twin_raw", "thermal_twin"]);
+      var nestedScenarios = thermalForScenarios && typeof thermalForScenarios === "object"
+        ? pickKey(thermalForScenarios, ["scenarios", "scenario_results", "scenario_outcomes"])
+        : undefined;
+      if (nestedScenarios !== undefined) {
+        scenarios = normalizeScenarios({ scenarios: nestedScenarios });
+      }
+    }
     var htmlParts = [];
     var numeric = scenarios.filter(function (s) { return s.value !== null; }).map(function (s) { return s.value; });
     if (scenarios.length) {
@@ -916,15 +980,59 @@ de werking.
     }
     var eta = findKey(data, ["battery_eta", "batterij_eta", "eta", "rendement", "efficiency"]);
     if (eta !== undefined && eta !== null && eta !== "") {
-      htmlParts.push('<span class="mini-stat">Geleerd batterijrendement (eta): ' + escapeHtml(fmt(eta)) + "</span>");
+      var etaText = null;
+      if (typeof eta === "object") {
+        var etaScalar = pickKey(eta, ["kwh", "waarde", "value", "eta", "rendement", "efficiency", "status"]);
+        if (etaScalar !== undefined && typeof etaScalar !== "object") etaText = fmt(etaScalar);
+      } else {
+        etaText = fmt(eta);
+      }
+      if (etaText !== null) {
+        htmlParts.push('<span class="mini-stat">Geleerd batterijrendement (eta): ' + escapeHtml(etaText) + "</span>");
+      }
     }
+
+    // Compacte MPC-kernwaarden i.p.v. een ruwe JSON-regel.
+    var mpcObj = findObjectWithKeys(data, ["mpc_modus", "rekentijd_ms", "besparing_totaal_eur", "mismatch_count_24h"]);
+    if (mpcObj) {
+      var mpcRows = [];
+      var modus = pickKey(mpcObj, ["mpc_modus", "modus", "mode"]);
+      if (modus !== undefined && modus !== null && modus !== "" && typeof modus !== "object") {
+        mpcRows.push(["mpc_modus", fmt(modus)]);
+      }
+      var rekentijd = firstNumber(pickKey(mpcObj, ["rekentijd_ms"]));
+      if (rekentijd !== null) mpcRows.push(["rekentijd_ms", Math.round(rekentijd) + " ms"]);
+      var besparing = firstNumber(pickKey(mpcObj, ["besparing_totaal_eur"]));
+      if (besparing !== null) mpcRows.push(["besparing_totaal_eur", "\u20ac" + besparing.toFixed(2).replace(".", ",")]);
+      var mismatchCount = firstNumber(pickKey(mpcObj, ["mismatch_count_24h"]));
+      if (mismatchCount !== null) mpcRows.push(["mismatch_count_24h", String(Math.round(mismatchCount))]);
+      if (mpcRows.length) {
+        htmlParts.push('<div class="mpc-kv">' + mpcRows.map(function (r) {
+          return '<div class="kv-row"><span>' + escapeHtml(r[0]) + "</span><strong>" +
+            escapeHtml(r[1]) + "</strong></div>";
+        }).join("") + "</div>");
+      }
+    }
+
     var fleet = findKey(data, ["fleet_health_summary", "fleet_health"]);
     if (fleet !== undefined && fleet !== null && fleet !== "") {
-      htmlParts.push('<span class="mini-stat">Fleet health: ' + escapeHtml(fmt(fleet)) + "</span>");
+      if (typeof fleet === "object" && !Array.isArray(fleet)) {
+        var fleetRows = kvRowsFrom(fleet, [], 8);
+        htmlParts.push('<span class="mini-stat">Fleet health</span>' +
+          (fleetRows ? '<div class="mpc-kv">' + fleetRows + "</div>" : ""));
+      } else {
+        htmlParts.push('<span class="mini-stat">Fleet health: ' + escapeHtml(fmt(fleet)) + "</span>");
+      }
     }
     var thermal = findKey(data, ["thermal_twin_raw", "thermal_twin"]);
     if (thermal !== undefined && thermal !== null && thermal !== "") {
-      htmlParts.push('<span class="mini-stat">Thermal twin: ' + escapeHtml(fmt(thermal)) + "</span>");
+      if (typeof thermal === "object" && !Array.isArray(thermal)) {
+        var thermalRows = kvRowsFrom(thermal, ["status", "energielabel", "tau_uur", "learning_hours"], 8);
+        htmlParts.push('<span class="mini-stat">Thermal twin</span>' +
+          (thermalRows ? '<div class="mpc-kv">' + thermalRows + "</div>" : ""));
+      } else {
+        htmlParts.push('<span class="mini-stat">Thermal twin: ' + escapeHtml(fmt(thermal)) + "</span>");
+      }
     }
     mpcSummaryEl.innerHTML = htmlParts.length
       ? htmlParts.join("")
@@ -996,6 +1104,63 @@ de werking.
     function present(v) { return v !== undefined && v !== null && v !== ""; }
     function valueText(v) { return typeof v === "object" ? JSON.stringify(v).toLowerCase() : String(v).toLowerCase(); }
 
+    // Voorkeur voor live meetwaarden: sectie-1-tekst en snapshot gaan vóór op
+    // B64-velden; HA-entiteits-ID's (sensor.*) zijn nooit een meetwaarde.
+    var reportTextAll = reportEl && reportEl.value ? String(reportEl.value) : "";
+    var textFields = {};
+    try {
+      var parsedTextFields = parseReadableReport(reportTextAll);
+      if (parsedTextFields) textFields = parsedTextFields.fields || {};
+    } catch (e) { /* tekstfallback is optioneel */ }
+    var snapshotObj = findKey(data, ["snapshot"]);
+    function isSensorId(v) {
+      return typeof v === "string" &&
+        /^(sensor|binary_sensor|number|select|input_number|input_boolean)\./i.test(v.trim());
+    }
+    function scalarOrText(b64Val, textVal) {
+      if (present(b64Val) && typeof b64Val !== "object" && !isSensorId(b64Val)) return b64Val;
+      if (present(textVal)) return textVal;
+      return b64Val;
+    }
+    function snapshotNumber(candidates) {
+      if (snapshotObj && typeof snapshotObj === "object" && !Array.isArray(snapshotObj)) {
+        var n = firstNumber(pickKey(snapshotObj, candidates));
+        if (n !== null) return n;
+      }
+      return null;
+    }
+    function pyBool(v) {
+      var b = boolValue(v);
+      if (b === true) return "True";
+      if (b === false) return "False";
+      return fmt(v);
+    }
+    function pickHealthDisplay() {
+      // Sectie-1-regel letterlijk overnemen (zelfde underscores behouden).
+      var healthLine = reportTextAll.match(/^\s*(?:[-*\u2022]\s*)?gezondheid\s*[:=]\s*(.+)$/im);
+      if (healthLine && healthLine[1].trim()) return healthLine[1].trim();
+      if (present(textFields.health)) return textFields.health;
+      var hv = findKey(data, ["health", "gezondheid", "health_status", "status"]);
+      if (hv && typeof hv === "object" && !Array.isArray(hv)) {
+        var parts = [];
+        var pauzeV = pickKey(hv, ["pauze", "pause", "paused"]);
+        var mismatchV = pickKey(hv, ["mismatch", "ct_mismatch"]);
+        var koudeV = pickKey(hv, ["koude_ok", "cold_ok"]);
+        if (pauzeV !== undefined) parts.push("pauze=" + pyBool(pauzeV));
+        if (mismatchV !== undefined) parts.push("mismatch=" + pyBool(mismatchV));
+        if (koudeV !== undefined) parts.push("koude_ok=" + pyBool(koudeV));
+        if (parts.length) return parts.join(" | ");
+        var label = pickKey(hv, ["status", "health", "label", "state"]);
+        if (present(label) && typeof label !== "object") return label;
+      }
+      if (present(hv) && typeof hv !== "object" && !isSensorId(hv)) return hv;
+      if (snapshotObj && typeof snapshotObj === "object") {
+        var snapHealth = pickKey(snapshotObj, ["health", "gezondheid", "health_status", "status"]);
+        if (present(snapHealth) && typeof snapHealth !== "object" && !isSensorId(snapHealth)) return snapHealth;
+      }
+      return hv;
+    }
+
     // 2R2C-structuur (sectie 2B): learning_hours / min_learning_hours /
     // aantal_geaccepteerd, uit JSON-object of uit de tekstregel.
     function findTwinInfo() {
@@ -1042,7 +1207,10 @@ de werking.
     var pauzeState = flagState(["pauze", "pause", "paused"]);
     var mismatch = mismatchState === true;
     var pauze = pauzeState === true;
-    var etaNum = firstNumber(findKey(data, ["battery_eta", "batterij_eta", "eta", "eta_status"]));
+    var etaDisplayVal = scalarOrText(
+      findKey(data, ["battery_eta", "batterij_eta", "eta", "eta_status"]), textFields.battery_eta);
+    var etaNum = firstNumber(etaDisplayVal);
+    if (etaNum === null) etaNum = firstNumber(findKey(data, ["battery_eta", "batterij_eta", "eta", "eta_status"]));
     var twinExisting = findKey(data, ["2r2c_status", "2r2c", "2r2c_twin", "twin_status", "thermal_twin_status"]);
     var twinInfo = findTwinInfo();
     var twinMin = twinInfo && twinInfo.min !== null ? twinInfo.min : 48;
@@ -1059,7 +1227,7 @@ de werking.
     var antiPendel = /(anti[_\s-]?flap|anti[_\s-]?pendel|houdtijd)/.test(flat);
     var hasWarning = warnings.length > 0;
 
-    var healthVal = findKey(data, ["health", "gezondheid", "health_status", "status"]);
+    var healthVal = pickHealthDisplay();
     var healthLevel = null, healthPill = null;
     // Exacte gezondheidsregel eerst: "pauze=False | mismatch=False | …" is
     // expliciet OK — ook als er elders in het rapport een waarschuwing staat.
@@ -1095,7 +1263,14 @@ de werking.
       }
     }
 
-    var tempVal = findKey(data, ["battery_temp", "batterij_temp", "battery_temperature", "temp"]);
+    var snapTempNum = snapshotNumber(["battery_temp_c", "battery_temp", "temp_c", "temperature_c"]);
+    var tempVal = snapTempNum !== null
+      ? (Math.round(snapTempNum * 10) / 10) + " \u00b0C"
+      : scalarOrText(findKey(data, ["battery_temp", "batterij_temp", "battery_temperature", "temp"]), textFields.battery_temp);
+    var snapSocNum = snapshotNumber(["soc_pct", "soc_percent", "soc", "state_of_charge"]);
+    var socVal = snapSocNum !== null
+      ? snapSocNum.toFixed(1) + "%"
+      : scalarOrText(findKey(data, ["soc", "state_of_charge", "laadpercentage"]), textFields.soc);
     var tempLevel = null, tempPill = null;
     if (present(tempVal)) {
       var tempNum = firstNumber(tempVal);
@@ -1110,7 +1285,8 @@ de werking.
       }
     }
 
-    var bmsVal = findKey(data, ["bms_limits", "bms_limieten", "bms_limit", "bms", "limieten"]);
+    var bmsVal = scalarOrText(
+      findKey(data, ["bms_limits", "bms_limieten", "bms_limit", "bms", "limieten"]), textFields.bms_limits);
     var bmsLevel = null, bmsPill = null;
     if (present(bmsVal)) {
       var bmsBool = boolValue(bmsVal), bmsText = valueText(bmsVal);
@@ -1119,7 +1295,9 @@ de werking.
       else { bmsLevel = "warn"; bmsPill = "Limiet actief"; }
     }
 
-    var dischargeVal = findKey(data, ["discharge_blockade", "discharge-blokkade", "discharge_blocked", "ontladen_geblokkeerd", "blockade", "blocked"]);
+    var dischargeVal = scalarOrText(
+      findKey(data, ["discharge_blockade", "discharge-blokkade", "discharge_blocked", "ontladen_geblokkeerd", "blockade", "blocked"]),
+      textFields.discharge_blockade);
     var dischargeLevel = null, dischargePill = null;
     if (present(dischargeVal)) {
       // Exact: alleen een letterlijke actief=True/False (of echte boolean) telt.
@@ -1157,10 +1335,10 @@ de werking.
         level: antiPendel ? "warn" : null, pill: antiPendel ? "Houdtijd actief" : null },
       { k: "Gezondheid", v: healthVal, level: healthLevel, pill: healthPill },
       { k: "Batterij-temp", v: tempVal, level: tempLevel, pill: tempPill },
-      { k: "SoC", v: findKey(data, ["soc", "state_of_charge", "laadpercentage"]) },
+      { k: "SoC", v: socVal },
       { k: "BMS-limieten", v: bmsVal, level: bmsLevel, pill: bmsPill },
       { k: "Discharge-blokkade", v: dischargeVal, level: dischargeLevel, pill: dischargePill },
-      { k: "Batterij-eta status (leermodus)", v: findKey(data, ["battery_eta", "batterij_eta", "eta", "eta_status"]),
+      { k: "Batterij-eta status (leermodus)", v: etaDisplayVal,
         level: learning ? "warn" : null, pill: learning ? "Leermodus" : null },
       { k: "2R2C-twin status", v: twinDisplay !== null ? twinDisplay : twinExisting,
         level: twinLevel, pill: twinPill }
