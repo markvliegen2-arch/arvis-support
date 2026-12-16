@@ -971,22 +971,80 @@ de werking.
       }
       return null;
     }
-    function flagTrue(candidates) {
+    // Exacte flag-uitlezing: alleen "<sleutel>=true/false" (of een echte
+    // boolean-waarde) telt — losse woorden elders in de tekst niet.
+    function flagState(candidates) {
       var b = boolValue(findKey(data, candidates));
       if (b !== null) return b;
       for (var i = 0; i < candidates.length; i++) {
-        var idx = flat.indexOf(candidates[i].toLowerCase());
-        if (idx >= 0 && flat.slice(idx, idx + 40).indexOf("true") >= 0) return true;
+        var esc = candidates[i].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        var m = flat.match(new RegExp(esc + "\\s*\"?\\s*[:=]\\s*\"?(true|false)\\b"));
+        if (m) return m[1] === "true";
       }
-      return false;
+      return null;
     }
+    function flagTrue(candidates) { return flagState(candidates) === true; }
     function present(v) { return v !== undefined && v !== null && v !== ""; }
     function valueText(v) { return typeof v === "object" ? JSON.stringify(v).toLowerCase() : String(v).toLowerCase(); }
 
-    var mismatch = flagTrue(["mismatch", "ct_mismatch"]);
-    var pauze = flagTrue(["pauze", "pause", "paused"]);
+    // 2R2C-structuur (sectie 2B): learning_hours / min_learning_hours /
+    // aantal_geaccepteerd, uit JSON-object of uit de tekstregel.
+    function findTwinInfo() {
+      function withLearning(obj) {
+        if (Array.isArray(obj)) {
+          for (var i = 0; i < obj.length; i++) {
+            var hit = withLearning(obj[i]);
+            if (hit) return hit;
+          }
+          return null;
+        }
+        if (obj && typeof obj === "object") {
+          var keys = Object.keys(obj);
+          for (var k = 0; k < keys.length; k++) {
+            if (keys[k].toLowerCase() === "learning_hours") return obj;
+          }
+          for (var v = 0; v < keys.length; v++) {
+            var nested = withLearning(obj[keys[v]]);
+            if (nested) return nested;
+          }
+        }
+        return null;
+      }
+      var src = withLearning(data);
+      if (src) {
+        return {
+          hours: firstNumber(pickKey(src, ["learning_hours"])),
+          min: firstNumber(pickKey(src, ["min_learning_hours"])),
+          jumps: firstNumber(pickKey(src, ["aantal_geaccepteerd", "aantal_p1_sprongen", "p1_sprongen"]))
+        };
+      }
+      var text = reportEl && reportEl.value ? String(reportEl.value) : "";
+      function textNum(label) {
+        var m = text.match(new RegExp(label + "\\s*\"?\\s*[:=]\\s*(-?\\d+(?:[.,]\\d+)?)", "i"));
+        return m ? parseFloat(m[1].replace(",", ".")) : null;
+      }
+      var jumps = textNum("aantal_geaccepteerd");
+      if (jumps === null) jumps = textNum("p1_sprongen");
+      var info = { hours: textNum("learning_hours"), min: textNum("min_learning_hours"), jumps: jumps };
+      return (info.hours === null && info.min === null && info.jumps === null) ? null : info;
+    }
+
+    var mismatchState = flagState(["mismatch", "ct_mismatch"]);
+    var pauzeState = flagState(["pauze", "pause", "paused"]);
+    var mismatch = mismatchState === true;
+    var pauze = pauzeState === true;
     var etaNum = firstNumber(findKey(data, ["battery_eta", "batterij_eta", "eta", "eta_status"]));
-    var twinNum = firstNumber(findKey(data, ["2r2c_status", "2r2c", "2r2c_twin", "twin_status", "thermal_twin_status"]));
+    var twinExisting = findKey(data, ["2r2c_status", "2r2c", "2r2c_twin", "twin_status", "thermal_twin_status"]);
+    var twinInfo = findTwinInfo();
+    var twinMin = twinInfo && twinInfo.min !== null ? twinInfo.min : 48;
+    var twinDisplay = null, twinLevel = null, twinPill = null;
+    if (twinInfo && twinInfo.hours !== null) {
+      twinDisplay = twinInfo.hours.toFixed(1) + " / " + twinMin.toFixed(1) + " leeruren" +
+        (twinInfo.jumps !== null ? " (" + Math.round(twinInfo.jumps) + " P1-sprongen)" : "");
+      if (twinInfo.hours >= twinMin) { twinLevel = "ok"; twinPill = "Geleerd"; }
+      else { twinLevel = "warn"; twinPill = "Leermodus"; }
+    }
+    var twinNum = twinInfo && twinInfo.hours !== null ? twinInfo.hours : firstNumber(twinExisting);
     var p1Num = firstNumber(findKey(data, ["p1_sprongen", "p1_jumps", "p1sprongen"]));
     var learning = (etaNum !== null && etaNum < 15) || (twinNum !== null && twinNum < 48) || (p1Num !== null && p1Num < 3);
     var antiPendel = /(anti[_\s-]?flap|anti[_\s-]?pendel|houdtijd)/.test(flat);
@@ -994,15 +1052,36 @@ de werking.
 
     var healthVal = findKey(data, ["health", "gezondheid", "health_status", "status"]);
     var healthLevel = null, healthPill = null;
-    if (present(healthVal)) {
-      if (mismatch || pauze || /(error|fout|kritiek|critical|storing)/.test(valueText(healthVal)) ||
+    // Exacte gezondheidsregel eerst: "pauze=False | mismatch=False | …" is
+    // expliciet OK — ook als er elders in het rapport een waarschuwing staat.
+    var healthText = present(healthVal) ? valueText(healthVal) : "";
+    function textFlagState(names) {
+      for (var i = 0; i < names.length; i++) {
+        var m = healthText.match(new RegExp(names[i] + "\\s*[=:]\\s*\"?(true|false)\\b"));
+        if (m) return m[1] === "true";
+      }
+      return null;
+    }
+    var pauzeTextState = textFlagState(["pauze", "pause", "paused"]);
+    if (pauzeTextState !== null) pauzeState = pauzeTextState;
+    var mismatchTextState = textFlagState(["mismatch", "ct_mismatch"]);
+    if (mismatchTextState !== null) mismatchState = mismatchTextState;
+    pauze = pauzeState === true;
+    mismatch = mismatchState === true;
+
+    if (present(healthVal) || pauzeState !== null || mismatchState !== null) {
+      if (pauze || mismatch) {
+        healthLevel = "bad"; healthPill = "Actie nodig";
+      } else if (pauzeState === false && mismatchState === false) {
+        healthLevel = "ok"; healthPill = "OK";
+      } else if (/(error|fout|kritiek|critical|storing)/.test(healthText) ||
           warnings.some(function (w) { return /error|fout|critical/i.test(w); })) {
         healthLevel = "bad"; healthPill = "Actie nodig";
       } else if (hasWarning) {
         healthLevel = "bad"; healthPill = "Actie nodig";
       } else if (learning || antiPendel) {
         healthLevel = "warn"; healthPill = "Let op";
-      } else {
+      } else if (present(healthVal)) {
         healthLevel = "ok"; healthPill = "OK";
       }
     }
@@ -1034,11 +1113,32 @@ de werking.
     var dischargeVal = findKey(data, ["discharge_blockade", "discharge-blokkade", "discharge_blocked", "ontladen_geblokkeerd", "blockade", "blocked"]);
     var dischargeLevel = null, dischargePill = null;
     if (present(dischargeVal)) {
-      var dBool = boolValue(dischargeVal), dText = valueText(dischargeVal);
-      if (/fout|error/.test(dText)) { dischargeLevel = "bad"; dischargePill = "Actie nodig"; }
-      else if (dBool === true || /actief|geblokkeerd|blocked|hysterese|lage soc|low soc/.test(dText)) { dischargeLevel = "warn"; dischargePill = "Geblokkeerd"; }
-      else if (dBool === false || /geen|niet geblokkeerd|not blocked/.test(dText)) { dischargeLevel = "ok"; dischargePill = "Niet geblokkeerd"; }
-      else { dischargeLevel = "warn"; dischargePill = "Let op"; }
+      // Exact: alleen een letterlijke actief=True/False (of echte boolean) telt.
+      var dState = null;
+      if (dischargeVal && typeof dischargeVal === "object" && !Array.isArray(dischargeVal)) {
+        dState = boolValue(pickKey(dischargeVal, ["actief", "active", "enabled", "is_active"]));
+      }
+      if (dState === null) {
+        var dText = valueText(dischargeVal);
+        var actiefMatch = dText.match(/\bactief\s*[=:]\s*"?\s*(true|false)\b/);
+        if (actiefMatch) dState = actiefMatch[1] === "true";
+        else dState = boolValue(dischargeVal);
+        if (dState === null && /fout|error/.test(dText)) {
+          dischargeLevel = "bad"; dischargePill = "Actie nodig";
+        } else if (dState === true) {
+          dischargeLevel = "warn"; dischargePill = "Geblokkeerd";
+        } else if (dState === false) {
+          dischargeLevel = "ok"; dischargePill = "Vrijgegeven";
+        } else if (/geblokkeerd|blocked/.test(dText)) {
+          dischargeLevel = "warn"; dischargePill = "Geblokkeerd";
+        } else {
+          dischargeLevel = "warn"; dischargePill = "Let op";
+        }
+      } else if (dState === true) {
+        dischargeLevel = "warn"; dischargePill = "Geblokkeerd";
+      } else {
+        dischargeLevel = "ok"; dischargePill = "Vrijgegeven";
+      }
     }
 
     var rows = [
@@ -1053,8 +1153,8 @@ de werking.
       { k: "Discharge-blokkade", v: dischargeVal, level: dischargeLevel, pill: dischargePill },
       { k: "Batterij-eta status (leermodus)", v: findKey(data, ["battery_eta", "batterij_eta", "eta", "eta_status"]),
         level: learning ? "warn" : null, pill: learning ? "Leermodus" : null },
-      { k: "2R2C-twin status", v: findKey(data, ["2r2c_status", "2r2c", "2r2c_twin", "twin_status", "thermal_twin_status"]),
-        level: learning ? "warn" : null, pill: learning ? "Leermodus" : null }
+      { k: "2R2C-twin status", v: twinDisplay !== null ? twinDisplay : twinExisting,
+        level: twinLevel, pill: twinPill }
     ];
     statsEl.innerHTML = rows.map(function (r) {
       var pill = r.level ? '<span class="pill ' + r.level + '">' + escapeHtml(r.pill || "") + "</span>" : "";
