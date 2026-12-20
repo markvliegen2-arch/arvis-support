@@ -25,7 +25,7 @@ Wilt u liever schriftelijk contact via GitHub? Open dan een issue via het suppor
 Let op: het formulier vraagt om twee verplichte gegevens:
 
 1. Een korte omschrijving van uw vraag of observatie.
-2. Het volledige **ARVIS DIAGNOSE RAPPORT**, inclusief het blok tussen:
+2. Een **diagnosebestand**: het volledige **ARVIS DIAGNOSE RAPPORT** (`arvis_diagnose_*.txt` of `diag.json`), inclusief het blok tussen:
 
 ```
 === ARVIS_DIAG_B64_START ===
@@ -34,6 +34,10 @@ Let op: het formulier vraagt om twee verplichte gegevens:
 ```
 
 Dit blok bevat de `ARVIS_DIAG_B64`-gegevens die nodig zijn om uw installatie automatisch uit te lezen. Plak het rapport altijd in zijn geheel — dus inclusief de regels `=== ARVIS_DIAG_B64_START ===` en `=== ARVIS_DIAG_B64_END ===`.
+
+**Alleen het hardware-testrapport?** Dat kan ook: `hardware_test_audit.txt` met de sectie `1B. HARDWARE-TEST AUDIT` wordt op dezelfde manier herkend en getrieerd.
+
+**Sensoren `unavailable`?** Dat is meestal een installatie- of koppelingsvraag en geen ARVIS-bug. Open daarvoor geen supportticket, maar een vraag in [GitHub Discussions → Q&A](https://github.com/markvliegen2-arch/arvis-support/discussions/categories/q-a). Het supportportaal blokkeert het ticket in dat geval automatisch.
 
 ## Tickets zonder diagnoserapport worden automatisch gesloten
 
@@ -46,8 +50,18 @@ Dit is geen afwijzing van uw vraag — zonder het rapport kunnen wij simpelweg n
 ## Wat u kunt verwachten
 
 - **Via de AI Support-Bot:** direct antwoord, in het Nederlands, Engels of Duits.
-- **Via een GitHub Issue met geldig rapport:** een reactie met een samenvatting van de diagnose en — indien aangevinkt — een volledige AI-analyse van uw rapport.
+- **Via een GitHub Issue met geldig rapport:** een reactie met een samenvatting van de diagnose en een automatische triage. De triage herkent onder andere:
+  - `HW_TEST_ONVOLLEDIG` — hardware-test geblokkeerd, latency > 30 s of omgekeerd batterij-/net-teken;
+  - `DISPATCH_SIGN_MISMATCH` — doel- en gemeten vermogen met tegengesteld teken;
+  - `HA_RESTART_TRANSIENT` — 502/Broken pipe tijdens een HA-herstart of add-on rebuild (geen ARVIS-bug);
+  - `CT_FASE_BALANS_INFO` — tegengestelde tekens op L1/L2/L3 bij 1-fase gebruik (normaal op 3-fase);
+  - `SHADOW_MODE_ACTIEF` — de 7-daagse inleerfase is nog bezig;
+  - `FOUNDER_TESTER` — Tweakers Founding Tester (`FOUNDER-0001` t/m `FOUNDER-0010`), prioriteit voor Brightlands-validatie.
 - **Via een GitHub Issue zonder rapport:** automatische sluiting met uitleg hoe u het juiste rapport toevoegt.
+
+## Privacy
+
+De web-app werkt volledig lokaal in uw browser. Voordat u een AI-prompt kopieert, maskeert de pagina automatisch gevoelige waarden die in een handmatig geplakte log kunnen staan: Ed25519-sleutels, e-mailadressen, API-tokens en GPS-coördinaten. Uw rapport wordt nooit naar een server verstuurd.
 
 ## Veiligheid voorop
 

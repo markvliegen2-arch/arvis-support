@@ -1,12 +1,15 @@
 name: ARVIS Support
-description: Vraag support voor ARVIS Home Energy Management System — diagnoserapport verplicht
+description: Vraag support voor ARVIS Home Energy Management System — diagnoserapport of hardware-testrapport verplicht
 title: "[Support] "
 labels: ["support"]
 body:
   - type: markdown
     attributes:
       value: |
-        Bedankt voor uw aanvraag! Vul alle verplichte velden in. Een ticket zonder geldig **ARVIS DIAGNOSE RAPPORT** (inclusief het `ARVIS_DIAG_B64`-blok) wordt automatisch gesloten. Heeft u het rapport nog niet bij de hand? Download het `.txt`-bestand uit ARVIS en sleep het hieronder direct in het daarvoor bedoelde vak.
+        **Lees dit eerst:**
+        - Zijn uw P1-meter-, omvormer- of warmtepomp-sensoren `unavailable`? Dat is meestal een installatie- of koppelingsvraag en **geen ARVIS-bug**. Open daarvoor geen supportticket, maar een vraag in [GitHub Discussions → Q&A](https://github.com/markvliegen2-arch/arvis-support/discussions/categories/q-a).
+        - Een **diagnosebestand is verplicht**: het volledige `arvis_diagnose_*.txt` (met `ARVIS_DIAG_B64`) óf het losse `hardware_test_audit.txt` (sectie `1B. HARDWARE-TEST AUDIT`). Zonder rapport sluit de automatische triage het ticket.
+        - **Support scope:** ARVIS-bugs en afwijkend gedrag in de add-on. Niet: HA-inrichting, netwerk/VLAN, haperende P1-dongles, unavailable omvormer-integraties of fysieke CT-bekabeling. Reactie op werkdagen doorgaans binnen 48–72 uur.
 
   - type: dropdown
     id: categorie
@@ -22,6 +25,26 @@ body:
     validations:
       required: true
 
+  - type: dropdown
+    id: founder
+    attributes:
+      label: Founding Tester (Tweakers)
+      description: Alleen invullen als u een van de 10 Tweakers Founding Testers bent. Uw ticket krijgt dan prioriteit voor Brightlands-validatie.
+      options:
+        - Geen / niet van toepassing
+        - FOUNDER-0001
+        - FOUNDER-0002
+        - FOUNDER-0003
+        - FOUNDER-0004
+        - FOUNDER-0005
+        - FOUNDER-0006
+        - FOUNDER-0007
+        - FOUNDER-0008
+        - FOUNDER-0009
+        - FOUNDER-0010
+    validations:
+      required: false
+
   - type: textarea
     id: description
     attributes:
@@ -34,15 +57,20 @@ body:
   - type: textarea
     id: diagnose-rapport
     attributes:
-      label: ARVIS Diagnose Rapport (plak tekst of sleep hier uw .txt-bestand in)
+      label: ARVIS Diagnose- of hardware-testrapport (plak tekst of sleep hier uw .txt/.json-bestand in)
       description: |
-        Sleep uw gedownloade `.txt`-bestand direct in dit vak, of plak de volledige tekst van het rapport hier. Plak de tekst het liefst vanuit het ARVIS Support-portaal, of kopieer het volledige rapport inclusief het blok tussen `=== ARVIS_DIAG_B64_START ===` en `=== ARVIS_DIAG_B64_END ===`.
+        Sleep uw gedownloade bestand direct in dit vak, of plak de volledige tekst. Ondersteund: `arvis_diagnose_*.txt` (met `ARVIS_DIAG_B64`), `diag.json` en `hardware_test_audit.txt` (sectie `1B. HARDWARE-TEST AUDIT`).
       placeholder: |
         === ARVIS DIAGNOSE RAPPORT ===
         ...
         === ARVIS_DIAG_B64_START ===
         ...
         === ARVIS_DIAG_B64_END ===
+
+        OF:
+
+        === 1B. HARDWARE-TEST AUDIT ===
+        ...
       render: text
     validations:
       required: true
@@ -50,7 +78,12 @@ body:
   - type: checkboxes
     id: voorcontrole
     attributes:
-      label: Voorcontrole gedaan
+      label: Pre-flight (verplicht)
+      description: Vink alle drie de punten aan. Zonder deze bevestiging kan de triage uw ticket niet goed beoordelen.
       options:
-        - label: Ik heb mijn rapport eerst door de 10-seconden check op het ARVIS Support-portaal gehaald.
-          required: false
+        - label: "**HA draait zonder kritieke fouten**: mijn P1-meter-, omvormer- en warmtepomp-entiteiten zijn niet `unavailable`."
+          required: true
+        - label: "**Hardware-Test uitgevoerd**: ik heb de adaptieve 120s Hardware-Test gedraaid en het rapport bijgevoegd (`hardware_test_audit.txt` of `arvis_diagnose_*.txt`)."
+          required: true
+        - label: "**Geen eigen wijzigingen als ARVIS-bug**: ik meld geen eigen YAML-templates of fysieke CT-herbekabeling als ARVIS-bug."
+          required: true

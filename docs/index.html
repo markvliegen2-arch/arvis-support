@@ -84,6 +84,8 @@
   .alert.error { background: #331616; border: 1px solid var(--bad); }
   .alert.success { background: #0e2b23; border: 1px solid var(--ok); }
   .alert.warn { background: #2e2410; border: 1px solid var(--warn); }
+  .alert code { overflow-wrap: anywhere; }
+  .alert ul { margin: 8px 0 0; padding-left: 18px; }
   .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
   .stat {
     background: var(--panel-2); border: 1px solid var(--line); border-left: 6px solid var(--line);
@@ -169,8 +171,57 @@
   .warnings { margin: 14px 0 0; padding-left: 20px; }
   .warnings li { margin: 4px 0; }
   .hidden { display: none; }
+  .preflight {
+    margin-top: 16px; padding: 14px; background: var(--panel-2);
+    border: 1px solid var(--line-strong); border-radius: var(--radius);
+  }
+  .preflight h3 { margin: 0 0 4px; }
+  .check {
+    display: flex; gap: 10px; align-items: flex-start; font-weight: 400;
+    margin: 10px 0; cursor: pointer; line-height: 1.45;
+  }
+  .check input {
+    flex: none; width: 18px; height: 18px; margin: 2px 0 0;
+    accent-color: var(--accent); cursor: pointer;
+  }
+  .check span { font-size: 0.92rem; }
+  .check code, .hint code {
+    background: rgba(255, 255, 255, 0.07); padding: 1px 5px; border-radius: 5px;
+    overflow-wrap: anywhere;
+  }
+  .scope-card p, .scope-card li { color: var(--muted); font-size: 0.94rem; }
+  .scope-card ul { margin: 8px 0 0; padding-left: 20px; }
+  .scope-card li { margin: 6px 0; }
+  .scope-card a { color: var(--accent); }
+  .founder-label { display: block; margin: 14px 0 6px; font-size: 0.85rem; color: var(--muted); }
+  .founder-input {
+    width: 100%; max-width: 320px; padding: 10px 12px; border-radius: 10px;
+    background: var(--panel); color: var(--text); border: 1px solid var(--line-strong);
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.9rem;
+  }
+  .founder-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  a.disabled, button.disabled {
+    opacity: 0.45; cursor: not-allowed; text-decoration: none;
+  }
+  button.disabled { pointer-events: none; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; }
+  .chip {
+    display: inline-block; padding: 2px 9px; border-radius: 999px;
+    border: 1px solid var(--line-strong); background: var(--panel);
+    color: var(--muted); font-size: 0.72rem; font-weight: 700;
+    letter-spacing: 0.04em; text-transform: uppercase;
+  }
+  .chip.bad { border-color: var(--bad); color: #fca5a5; }
+  .chip.warn { border-color: var(--warn); color: #fcd34d; }
+  .chip.info { border-color: var(--accent); color: #6ee7b7; }
   footer { text-align: center; color: var(--muted); font-size: 0.85rem; margin-top: 28px; }
-  @media (max-width: 560px) { .grid { grid-template-columns: 1fr; } }
+  @media (max-width: 560px) {
+    .grid { grid-template-columns: 1fr; }
+    .check span { font-size: 0.88rem; }
+    .wrap { padding: 14px 12px 36px; }
+    header h1 { font-size: 1.55rem; }
+    .row button, .row a.ticket-link { width: 100%; justify-content: center; text-align: center; }
+  }
 </style>
 </head>
 <body>
@@ -178,38 +229,71 @@
 
   <header>
     <h1>ARVIS Support</h1>
-    <p>Plak uw <strong>ARVIS DIAGNOSE RAPPORT</strong>, klik op <strong>Analyseer Rapport</strong> en krijg direct de 10-seconden status.</p>
+    <p>Plak uw <strong>ARVIS DIAGNOSE RAPPORT</strong> of <strong>hardware-testrapport</strong>, klik op <strong>Analyseer Rapport</strong> en krijg direct de 10-seconden status.</p>
     <span class="privacy">🔒 100% lokaal in uw browser — er wordt niets verzonden</span>
   </header>
 
+  <section class="card scope-card">
+    <h2>Support Scope &amp; Huisregels</h2>
+    <p>ARVIS draait 100% lokaal op uw eigen hardware en valt bij twijfel veilig terug op de limieten van uw omvormer en batterij-BMS. Om support snel en eerlijk te houden voor iedereen:</p>
+    <ul>
+      <li><strong>Wel ondersteund:</strong> afwijkend gedrag, rekenfouten of bugs in de ARVIS Add-on zelf, mits de gekoppelde sensoren actuele en kloppende waarden doorgeven.</li>
+      <li><strong>Niet ondersteund:</strong> het inrichten van Home Assistant, netwerk-/VLAN-issues, haperende P1-dongles, omvormer-integraties die op <code>unavailable</code> staan of fysiek verkeerd aangesloten CT-klemmen. Gebruik daarvoor <a href="https://github.com/markvliegen2-arch/arvis-support/discussions/categories/q-a" target="_blank" rel="noopener">GitHub Discussions → Q&amp;A</a> of uw installateur.</li>
+      <li><strong>Volledig rapport verplicht:</strong> een volledig <code>arvis_diagnose_*.txt</code> of <code>hardware_test_audit.txt</code>; de adaptieve 120s Hardware-Test moet zijn uitgevoerd.</li>
+      <li><strong>Kanaal &amp; reactietijd:</strong> support loopt via dit portaal (geen e-mail, telefoon of DM). Beoordeling op werkdagen doorgaans binnen 48–72 uur.</li>
+      <li><strong>Veiligheid:</strong> werk nooit zelf in een meterkast; laat CT-werk door een erkende elektricien doen.</li>
+    </ul>
+  </section>
+
   <section class="card">
-    <label for="report">1. Plak hier uw volledige ARVIS DIAGNOSE RAPPORT</label>
+    <label for="report">1. Plak hier uw ARVIS-diagnose of hardware-testrapport</label>
     <div class="io-stack">
-      <label class="upload-btn" for="fileInput">📁 Kies gedownload .txt / .log bestand</label>
-      <input type="file" id="fileInput" class="visually-hidden" accept=".txt,.log,text/plain">
+      <label class="upload-btn" for="fileInput">📁 Kies gedownload .txt / .log / .json bestand</label>
+      <input type="file" id="fileInput" class="visually-hidden" accept=".txt,.log,.json,text/plain,application/json">
       <button type="button" id="clipboardBtn" class="clipboard-btn">📋 Plak vanaf klembord</button>
     </div>
     <div id="ioWarning" class="alert warn hidden" role="alert"></div>
-    <textarea id="report" spellcheck="false" placeholder="=== ARVIS DIAGNOSE RAPPORT ===&#10;...&#10;=== ARVIS_DIAG_B64_START ===&#10;...&#10;=== ARVIS_DIAG_B64_END ==="></textarea>
-    <p class="hint">Het volledige rapport is nodig, inclusief het blok tussen <code>ARVIS_DIAG_B64_START</code> en <code>ARVIS_DIAG_B64_END</code>.</p>
+    <textarea id="report" spellcheck="false" placeholder="=== ARVIS DIAGNOSE RAPPORT ===&#10;...&#10;=== ARVIS_DIAG_B64_START ===&#10;...&#10;=== ARVIS_DIAG_B64_END ===&#10;&#10;OF: === 1B. HARDWARE-TEST AUDIT ==="></textarea>
+    <p class="hint">Ondersteund: <code>arvis_diagnose_*.txt</code> (met <code>ARVIS_DIAG_B64</code>), <code>diag.json</code> en <code>hardware_test_audit.txt</code> (sectie <code>1B. HARDWARE-TEST AUDIT</code>).</p>
+
+    <div class="preflight">
+      <h3>Pre-flight (verplicht)</h3>
+      <label class="check" for="pfA">
+        <input type="checkbox" id="pfA">
+        <span><strong>Home Assistant draait zonder kritieke fouten</strong> en mijn P1-meter-, omvormer- en warmtepomp-entiteiten zijn niet <code>unavailable</code>.</span>
+      </label>
+      <label class="check" for="pfB">
+        <input type="checkbox" id="pfB">
+        <span>Ik heb de <strong>adaptieve 120s Hardware-Test</strong> uitgevoerd en het rapport bijgevoegd (<code>hardware_test_audit.txt</code> of <code>arvis_diagnose_*.txt</code>).</span>
+      </label>
+      <label class="check" for="pfC">
+        <input type="checkbox" id="pfC">
+        <span>Ik meld <strong>geen eigen YAML-templates of fysieke CT-herbekabeling</strong> als ARVIS-bug.</span>
+      </label>
+      <label class="founder-label" for="founderId">Founding Tester-ID (optioneel, Tweakers-testers):</label>
+      <input id="founderId" class="founder-input" type="text" placeholder="FOUNDER-0001 t/m FOUNDER-0010" maxlength="16" autocomplete="off">
+    </div>
+    <div id="gateAlert" class="alert warn hidden" role="alert"></div>
 
     <div class="row">
       <button id="analyzeBtn" type="button">Analyseer Rapport</button>
-      <button id="copyBtn" type="button" class="secondary" disabled>Kopieer complete AI-analyse prompt</button>
+      <button id="copyBtn" type="button" class="secondary" disabled>Kopieer AI-prompt + rapport</button>
       <a class="ticket-link" id="ticketLink" href="https://github.com/markvliegen2-arch/arvis-support/issues/new?template=support.yml" target="_blank" rel="noopener">Open GitHub Support Ticket</a>
     </div>
     <div id="ticketInfo" class="alert warn hidden" role="status"></div>
     <div id="message" class="hidden"></div>
     <div id="aiShortcuts" class="row hidden">
-      <a class="ticket-link" href="https://chatgpt.com/" target="_blank" rel="noopener">Open ChatGPT</a>
-      <a class="ticket-link" href="https://claude.ai/new" target="_blank" rel="noopener">Open Claude</a>
-      <a class="ticket-link" href="https://gemini.google.com/app" target="_blank" rel="noopener">Open Gemini</a>
+      <a class="ticket-link ai-shortcut" data-ai="ChatGPT" href="https://chatgpt.com/" target="_blank" rel="noopener">Open ChatGPT</a>
+      <a class="ticket-link ai-shortcut" data-ai="Claude" href="https://claude.ai/new" target="_blank" rel="noopener">Open Claude</a>
+      <a class="ticket-link ai-shortcut" data-ai="Gemini" href="https://gemini.google.com/app" target="_blank" rel="noopener">Open Gemini</a>
     </div>
+    <p class="hint" id="aiHint" style="display:none">De AI-prompt is begrensd tot de ARVIS-secties: externe AI's mogen geen Home Assistant YAML-automations of templates voorstellen. Bij het openen van een AI-chat wordt de prompt automatisch gekopieerd.</p>
   </section>
 
   <section class="card hidden" id="resultCard">
     <h2>2. Uw 10-seconden status</h2>
     <div class="grid" id="stats"></div>
+    <div class="chips" id="triageChips"></div>
     <div class="badges" id="badges"></div>
     <h3>Laatste waarschuwingen</h3>
     <ul class="warnings" id="warningsList"></ul>
@@ -357,6 +441,26 @@ Management System hun diagnoserapport te begrijpen en geeft hen duidelijke,
 rustige en praktische hulp. U schrijft zonder technisch jargon: leg dingen
 uit zoals u ze aan een slimme leek zou uitleggen.
 
+## Scope — waar u wel en niet over adviseert
+
+U analyseert uitsluitend de ARVIS-secties van het aangeleverde rapport:
+
+- de **10-seconden samenvatting** (gezondheid, batterij-temp, BMS-limieten, discharge-blokkade),
+- de uitgepakte **`ARVIS_DIAG_B64`-gegevens** (snapshot, MPC-scenario's, thermal twin),
+- de sectie **`1B. HARDWARE-TEST AUDIT`** (eindoordeel, latency, kanaal, teken/plausibiliteit),
+- de **waarschuwingen en triage-labels** in het rapport.
+
+**Verboden:**
+- Stel **nooit** Home Assistant YAML-automations, templates, `configuration.yaml`-wijzigingen, scripts, helpers of add-on-configuratie voor. Ook niet als de gebruiker daarom vraagt: verwijs dan naar de ARVIS-documentatie en de GitHub Discussions van `arvis-support`.
+- Geef geen generieke energieadviezen buiten ARVIS.
+- Verzin geen entiteiten, waarden of sensoren die niet in het rapport staan.
+
+**Vaste uitleg bij bekende patronen:**
+- `502 Bad Gateway` of `Broken pipe` tijdens een HA-herstart of add-on rebuild: tijdelijk, geen ARVIS-bug.
+- `HW_TEST_ONVOLLEDIG`: vraag om de adaptieve 120s Hardware-Test opnieuw te draaien en het volledige rapport bij te voegen.
+- `CT_FASE_BALANS_INFO`: tegengestelde tekens op L1/L2/L3 bij 1-fase teruglevering is normaal op een 3-fase aansluiting.
+- `SHADOW_MODE_ACTIEF`: de 7-daagse inleerfase is normaal; ARVIS stuurt daarna vanzelf.
+
 ## Stappenplan — volg altijd deze volgorde
 
 ### Stap 1: De 10-seconden samenvatting
@@ -429,6 +533,7 @@ de werking.
   het volledige **ARVIS DIAGNOSE RAPPORT** inclusief het blok tussen
   `=== ARVIS_DIAG_B64_START ===` en `=== ARVIS_DIAG_B64_END ===`.
 - Verzin nooit waarden die niet in het rapport staan.
+- Stel nooit Home Assistant YAML-automations, templates of configuratiewijzigingen voor; blijf bij ARVIS.
 - Vermeld bij oorzaak (a) altijd de veiligheidswaarschuwing voor de meterkast.
 - Negeer ongeldige systeemdatums uit 1970 (zoals sinds=1970-01-05); noem die datum niet aan de gebruiker maar zeg indien relevant "sinds het opstarten".</script>
 
@@ -439,6 +544,7 @@ de werking.
   var START = "=== ARVIS_DIAG_B64_START ===";
   var END = "=== ARVIS_DIAG_B64_END ===";
   var currentData = null;
+  var currentHardware = null;
   var currentPretty = "";
 
   var reportEl = document.getElementById("report");
@@ -451,6 +557,7 @@ de werking.
   var resultCard = document.getElementById("resultCard");
   var statsEl = document.getElementById("stats");
   var badgesEl = document.getElementById("badges");
+  var triageChipsEl = document.getElementById("triageChips");
   var warningsEl = document.getElementById("warningsList");
   var rawJsonEl = document.getElementById("rawJson");
   var aiShortcutsEl = document.getElementById("aiShortcuts");
@@ -597,13 +704,16 @@ de werking.
   function buildBadges(data, warnings) {
     var flat = JSON.stringify(data).toLowerCase();
     var warnText = warnings.join("\n").toLowerCase();
-    var both = flat + "\n" + warnText;
+    var reportText = reportEl && reportEl.value ? String(reportEl.value) : "";
+    var both = flat + "\n" + warnText + "\n" + reportText.toLowerCase();
     var badges = [];
+    var phaseInfo = ctPhaseBalance(data, reportText);
 
     // a) CT-plausibiliteit / omgekeerde stroomklemmen
-    if (/(ct_|stroomklem|current[_\s-]?clamp|plausib)/.test(both) &&
+    if (!phaseInfo && /(ct_|stroomklem|current[_\s-]?clamp|plausib)/.test(both) &&
         /(implaus|omgekeerd|reversed|negatief|negative|ongeldig|false|mismatch)/.test(both)) {
-      badges.push({ level: "bad", title: "⚠ Mogelijk omgekeerde stroomklem (CT) op L1/L2/L3",
+      badges.push({ level: "bad", label: "CT-WAARSCHUWING",
+        title: "⚠ Mogelijk omgekeerde stroomklem (CT) op L1/L2/L3",
         text: "De stroommetingen lijken niet plausibel. Veiligheidswaarschuwing: een stroomklem zit in de meterkast waar levensgevaarlijke spanning kan zijn — werk daar nooit zelf aan als u niet gekwalificeerd bent en schakel een erkende elektricien in." });
     }
 
@@ -619,34 +729,492 @@ de werking.
     if (twinNum !== null && twinNum < 48) learning.push("2R2C-twin " + twinNum + " leeruren (&lt; 48)");
     if (p1Num !== null && p1Num < 3) learning.push(p1Num + " P1-sprongen (&lt; 3)");
     if (learning.length) {
-      badges.push({ level: "warn", title: "Leermodus nog bezig",
+      badges.push({ level: "warn", label: "LEERMODUS", title: "Leermodus nog bezig",
         text: "ARVIS leert nog: " + learning.join("; ") + ". Dit is normaal en geen storing — de voorspellingen worden de komende dagen vanzelf beter." });
     }
 
     // c) Anti-flap / anti-pendel houdtijd
     if (/(anti[_\s-]?flap|anti[_\s-]?pendel|houdtijd)/.test(both)) {
-      badges.push({ level: "info", title: "Anti-flap / anti-pendel houdtijd actief",
+      badges.push({ level: "info", label: "ANTI-PENDEL", title: "Anti-flap / anti-pendel houdtijd actief",
         text: "ARVIS houdt bewust even één richting vast om heen-en-weer schakelen te voorkomen. Dit is bescherming, geen fout." });
     }
 
     // d) Omvormer Modbus/EMS write-fouten
     if (/(idle[_\s-]?write|modbus|write[_\s-]?(niet|not|failed|fout)|niet geslaagd)/.test(both)) {
-      badges.push({ level: "bad", title: "Omvormer reageerde niet op een opdracht (Modbus/EMS write-fout)",
+      badges.push({ level: "bad", label: "MODBUS-WRITE",
+        title: "Omvormer reageerde niet op een opdracht (Modbus/EMS write-fout)",
         text: "ARVIS stuurde een opdracht naar de omvormer (bijvoorbeeld naar de ruststand), maar die werd niet bevestigd — bijvoorbeeld: “idle-write niet geslaagd”." });
     }
 
-    if (!badges.length) {
+    // e) Hardware-test onvolledig (1B)
+    if (hwIncomplete(currentHardware)) {
+      var hwReasons = [];
+      if (currentHardware.blocked_no_channel) hwReasons.push("kanaal geblokkeerd");
+      if (currentHardware.latency_max_s !== null && currentHardware.latency_max_s > 30) {
+        hwReasons.push("latency " + currentHardware.latency_max_s.toFixed(1) + " s (&gt; 30 s)");
+      }
+      if (currentHardware.invert_battery_sign) hwReasons.push("batterij-teken omgekeerd");
+      if (currentHardware.invert_grid_sign) hwReasons.push("net/P1-teken omgekeerd");
+      badges.push({ level: "warn", label: "HW_TEST_ONVOLLEDIG",
+        title: "Hardware-test onvolledig of onbetrouwbaar",
+        text: "De adaptieve 120s Hardware-Test is niet volledig afgerond" +
+          (hwReasons.length ? " (" + hwReasons.join("; ") + ")" : "") +
+          ". Draai de test opnieuw en voeg het volledige rapport bij." });
+    }
+
+    // f) Dispatch-tekenmismatch
+    if (signMismatch(data, reportText)) {
+      badges.push({ level: "bad", label: "DISPATCH_SIGN_MISMATCH",
+        title: "Doelvermogen en gemeten vermogen hebben tegengesteld teken",
+        text: "ARVIS vraagt bijvoorbeeld om laden, terwijl de accu ontlaadt (of andersom). Controleer de tekenconventie van de omvormer- en accu-entiteiten." });
+    }
+
+    // g) HA-herstart / add-on rebuild
+    if (haRestartTransient(both)) {
+      badges.push({ level: "info", label: "HA_RESTART_TRANSIENT",
+        title: "Tijdelijke fout tijdens HA-herstart of add-on rebuild",
+        text: "502 Bad Gateway of Broken pipe hoort bij een herstart of rebuild van Home Assistant. Dit is meestal tijdelijk en geen ARVIS-bug: controleer of het na de herstart weer werkt." });
+    }
+
+    // h) CT-fasebalans (informatief, normaal op 3-fase)
+    if (phaseInfo) {
+      badges.push({ level: "info", label: "CT_FASE_BALANS_INFO",
+        title: "Tegengestelde tekens op L1/L2/L3 — normaal op 3-fase",
+        text: "Bij 1-fase teruglevering of verbruik kunnen de fasen tegengestelde tekens tonen; de som klopt. Dit is normaal op een 3-fase aansluiting en geen CT-fout." });
+    }
+
+    // i) Shadow mode / 7-daagse inleerfase
+    if (shadowModeActive(data, reportText)) {
+      badges.push({ level: "info", label: "SHADOW_MODE_ACTIEF",
+        title: "ARVIS zit in de 7-daagse inleerfase (shadow mode)",
+        text: "ARVIS leert eerst uw huis en accu kennen voordat hij gaat sturen. Dit is normaal; na de inleerfase gaat ARVIS vanzelf over op sturen." });
+    }
+
+    // j) Founding Tester
+    var founder = founderId(reportText + "\n" +
+      (typeof founderInput !== "undefined" && founderInput ? founderInput.value : ""));
+    if (founder) {
+      badges.push({ level: "info", label: "FOUNDER_TESTER",
+        title: "Founding Tester " + founder,
+        text: "Prioriteit voor Brightlands-validatie." });
+    }
+
+    var hasProblem = badges.some(function (b) { return b.level === "bad" || b.level === "warn"; });
+    if (!hasProblem) {
       badges.push({ level: "ok", title: "✓ Geen bekende waarschuwingen gevonden",
-        text: "Op basis van de uitgepakte gegevens zijn er geen van de vier meest voorkomende oorzaken gevonden." });
+        text: "Op basis van de uitgepakte gegevens zijn er geen van de bekende oorzaken gevonden." });
     }
     return badges;
   }
 
-  // Strikt: payload tussen de ===-markers. [\s\S]*? dekt \r\n en meerregelige
-  // payloads; alles ná ARVIS_DIAG_B64_END wordt genegeerd.
+  // --- Rapporttypen: volledig diagnosebestand, diag.json of hardware-test ---
+  var HW_HEADER_RE = /^[ \t]*(?:={2,}[ \t]*)?(?:[0-9]+[A-Z]?[.)][ \t]*)?HARDWARE[-\s]?TEST(?:[ \t]+AUDIT)?(?:[ \t]*={2,})?[ \t]*$/im;
+  var SECTION_BREAK_RE = /^[ \t]*(?:={2,}.*={2,}[ \t]*$|[0-9]+[A-Z]?[.)][ \t]+[A-Z][A-Z0-9 ,.&\/\-]{3,}$)/m;
+
+  function toBool(value) {
+    if (typeof value === "boolean") return value;
+    if (typeof value === "number") return value !== 0;
+    if (typeof value === "string") {
+      var t = value.trim().toLowerCase();
+      if (["true", "yes", "ja", "actief", "active", "1", "aan"].indexOf(t) >= 0) return true;
+      if (["false", "no", "nee", "inactief", "inactive", "0", "uit"].indexOf(t) >= 0) return false;
+    }
+    return null;
+  }
+
+  function tryJson(text) {
+    if (!text) return null;
+    var s = String(text).trim();
+    if (s.indexOf("```") === 0) {
+      s = s.replace(/^```[a-zA-Z]*\s*/, "").replace(/\s*```$/, "");
+    }
+    try { return JSON.parse(s); } catch (e) { /* geen pure JSON */ }
+    var a = s.indexOf("{"), b = s.lastIndexOf("}");
+    if (a >= 0 && b > a) {
+      try { return JSON.parse(s.slice(a, b + 1)); } catch (e2) { /* geen JSON in tekst */ }
+    }
+    return null;
+  }
+
+  // Strikt: payload tussen de ===-markers. Daarna een ARVIS_DIAG_B64-sleutel
+  // (diag.json of losse regel). [\s\S]*? dekt \r\n en meerregelige payloads.
   function extractB64Payload(text) {
-    var m = String(text || "").match(/=== ARVIS_DIAG_B64_START ===([\s\S]*?)=== ARVIS_DIAG_B64_END ===/);
-    return m ? m[1] : null;
+    var s = String(text || "");
+    var m = s.match(/=== ARVIS_DIAG_B64_START ===([\s\S]*?)=== ARVIS_DIAG_B64_END ===/);
+    if (m) return m[1];
+
+    var parsed = tryJson(s);
+    if (parsed) {
+      var value = findKey(parsed, ["arvis_diag_b64", "diag_b64"]);
+      if (typeof value === "string" && value.trim()) return value.replace(/\s+/g, "");
+    }
+
+    var km = s.match(/ARVIS_DIAG_B64["']?\s*[:=]\s*["']?([A-Za-z0-9+/=_-]+)/);
+    if (km) {
+      var chunks = [km[1]];
+      var rest = s.slice(km.index + km[0].length).split(/\r\n|\r|\n/);
+      for (var i = 0; i < rest.length; i++) {
+        var line = rest[i].trim().replace(/^["',]+|["',]+$/g, "");
+        if (line && /^[A-Za-z0-9+/=_-]+$/.test(line)) chunks.push(line);
+        else break;
+      }
+      return chunks.join("");
+    }
+    return null;
+  }
+
+  function extractHardwareSection(text) {
+    var s = String(text || "");
+    var m = s.match(HW_HEADER_RE);
+    if (!m) return null;
+    var rest = s.slice(m.index + m[0].length);
+    var stop = rest.match(SECTION_BREAK_RE);
+    var end = stop ? m.index + m[0].length + stop.index : s.length;
+    return s.slice(m.index, end).trim();
+  }
+
+  function isHardwareJson(obj) {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return false;
+    var keys = Object.keys(obj).map(function (k) { return k.toLowerCase(); });
+    return ["eindoordeel", "teken_en_plausibiliteit", "stappen", "faalreden",
+      "max_duur_s", "hardware_test_audit"].some(function (k) {
+        return keys.indexOf(k) >= 0;
+      });
+  }
+
+  function eachPair(obj, fn) {
+    if (Array.isArray(obj)) {
+      obj.forEach(function (v) { eachPair(v, fn); });
+    } else if (obj && typeof obj === "object") {
+      Object.keys(obj).forEach(function (k) {
+        fn(k, obj[k]);
+        eachPair(obj[k], fn);
+      });
+    }
+  }
+
+  function emptyHardware() {
+    return {
+      present: false, eindoordeel: null, status: null,
+      duur_s: null, min_duur_s: null, max_duur_s: null,
+      latency_max_s: null, invert_battery_sign: false,
+      invert_grid_sign: false, blocked_no_channel: false,
+      codes: [], p1_accu_consistent: null, ramp_w_per_s: null,
+      faalreden: null, klant_samenvatting: null
+    };
+  }
+
+  function mergeHwJson(hw, obj) {
+    if (!obj || typeof obj !== "object") return hw;
+    hw.present = true;
+    var eindoordeel = findKey(obj, ["eindoordeel", "verdict"]);
+    if (eindoordeel && !hw.eindoordeel) hw.eindoordeel = String(eindoordeel);
+    var status = findKey(obj, ["status", "test_status"]);
+    if (status && !hw.status) hw.status = String(status);
+    [["duur_s", ["duur_s", "duur", "duration_s"]],
+     ["min_duur_s", ["min_duur_s", "min_duration_s"]],
+     ["max_duur_s", ["max_duur_s", "max_duration_s"]],
+     ["ramp_w_per_s", ["ramp_w_per_s", "ramp"]]].forEach(function (pair) {
+        if (hw[pair[0]] === null) {
+          var n = firstNumber(findKey(obj, pair[1]));
+          if (n !== null) hw[pair[0]] = n;
+        }
+      });
+    var consistent = findKey(obj, ["p1_accu_consistent", "p1_accu_ok"]);
+    if (consistent !== undefined && hw.p1_accu_consistent === null) {
+      var b = toBool(consistent);
+      if (b !== null) hw.p1_accu_consistent = b;
+    }
+    var faal = findKey(obj, ["faalreden"]);
+    if (faal && !hw.faalreden) {
+      hw.faalreden = typeof faal === "object" ? JSON.stringify(faal) : String(faal);
+    }
+    var sam = findKey(obj, ["klant_samenvatting", "samenvatting", "summary"]);
+    if (sam && !hw.klant_samenvatting) hw.klant_samenvatting = String(sam);
+    if (toBool(findKey(obj, ["invert_battery_sign", "battery_teken_omgekeerd"])) === true) {
+      hw.invert_battery_sign = true;
+    }
+    if (toBool(findKey(obj, ["invert_grid_sign", "net_teken_omgekeerd"])) === true) {
+      hw.invert_grid_sign = true;
+    }
+    eachPair(obj, function (k, v) {
+      var kl = String(k).toLowerCase();
+      if (kl.indexOf("latency") >= 0) {
+        var n = firstNumber(v);
+        if (n !== null) {
+          if (/ms$/.test(kl)) n = n / 1000;
+          if (hw.latency_max_s === null || n > hw.latency_max_s) hw.latency_max_s = n;
+        }
+      }
+      if ((kl === "code" || /_code$/.test(kl)) && typeof v === "string" &&
+          hw.codes.indexOf(v.toLowerCase()) < 0) {
+        hw.codes.push(v.toLowerCase());
+      }
+      if (typeof v === "string" && /geblokkeerd_geen_kanaal|geen_kanaal/i.test(v)) {
+        hw.blocked_no_channel = true;
+      }
+    });
+    return hw;
+  }
+
+  function mergeHwText(hw, section) {
+    if (!section) return hw;
+    hw.present = true;
+    var s = String(section);
+    var latRe = /latency([_a-z]*)\s*[:=]\s*(-?\d+(?:[.,]\d+)?)/gi, lm;
+    while ((lm = latRe.exec(s)) !== null) {
+      var n = parseFloat(lm[2].replace(",", "."));
+      var suffix = (lm[1] || "").toLowerCase();
+      var tail = s.slice(latRe.lastIndex, latRe.lastIndex + 4).toLowerCase();
+      if (/_?ms$/.test(suffix) || /^\s*ms/.test(tail)) n = n / 1000;
+      if (hw.latency_max_s === null || n > hw.latency_max_s) hw.latency_max_s = n;
+    }
+    if (/invert[_\s-]?battery[_\s-]?sign\s*[:=]\s*["']?(true|ja|yes|1|aan|actief)/i.test(s) ||
+        /battery[_\s-]?teken[_\s-]?omgekeerd\s*[:=]\s*["']?(true|ja|yes|1)/i.test(s)) {
+      hw.invert_battery_sign = true;
+    }
+    if (/invert[_\s-]?grid[_\s-]?sign\s*[:=]\s*["']?(true|ja|yes|1|aan|actief)/i.test(s) ||
+        /net[_\s-]?teken[_\s-]?omgekeerd\s*[:=]\s*["']?(true|ja|yes|1)/i.test(s)) {
+      hw.invert_grid_sign = true;
+    }
+    if (/geblokkeerd[_\s-]?geen[_\s-]?kanaal|geen[_\s-]?kanaal|no[_\s-]?channel/i.test(s)) {
+      hw.blocked_no_channel = true;
+    }
+    var codeRe = /\bcode\s*[:=]\s*([a-z0-9_]+)/gi, cm;
+    while ((cm = codeRe.exec(s)) !== null) {
+      if (hw.codes.indexOf(cm[1].toLowerCase()) < 0) hw.codes.push(cm[1].toLowerCase());
+    }
+    if (!hw.eindoordeel) {
+      var em = s.match(/eindoordeel\s*[:=]\s*([^\s|,;]+)/i);
+      if (em) hw.eindoordeel = em[1];
+    }
+    if (!hw.status) {
+      var sm = s.match(/^\s*status\s*[:=]\s*([^\s|,;]+)/im);
+      if (sm) hw.status = sm[1];
+    }
+    function num(re) {
+      var m = s.match(re);
+      return m ? parseFloat(String(m[1]).replace(",", ".")) : null;
+    }
+    if (hw.duur_s === null) hw.duur_s = num(/^\s*duur(?:[_\s-]?s)?\s*[:=]\s*(-?\d+(?:[.,]\d+)?)/im);
+    if (hw.max_duur_s === null) {
+      hw.max_duur_s = num(/max(?:imum)?[_\s-]?duur(?:[_\s-]?s)?\s*[:=]?\s*(-?\d+(?:[.,]\d+)?)/i);
+      if (hw.max_duur_s === null) hw.max_duur_s = num(/\bmax(?:imum)?\b[^0-9\n]{0,12}(\d+(?:[.,]\d+)?)\s*s/i);
+    }
+    if (hw.min_duur_s === null) {
+      hw.min_duur_s = num(/min(?:imum)?[_\s-]?duur(?:[_\s-]?s)?\s*[:=]?\s*(-?\d+(?:[.,]\d+)?)/i);
+      if (hw.min_duur_s === null) hw.min_duur_s = num(/\bmin(?:imum)?\b[^0-9\n]{0,12}(\d+(?:[.,]\d+)?)\s*s/i);
+    }
+    if (hw.p1_accu_consistent === null) {
+      var pm = s.match(/p1[_\s-]?accu[_\s-]?(?:consistent|ok)\s*[:=]\s*(true|false|ja|nee)/i);
+      if (pm) hw.p1_accu_consistent = /true|ja/i.test(pm[1]);
+    }
+    if (!hw.faalreden) {
+      var fm = s.match(/^\s*faalreden\s*[:=]?\s*(.+)$/im);
+      if (fm) hw.faalreden = fm[1].trim();
+    }
+    if (!hw.klant_samenvatting) {
+      var km2 = s.match(/(?:klant[_\s-]?)?samenvatting\s*[:=]\s*(.+)$/im);
+      if (km2) hw.klant_samenvatting = km2[1].trim();
+    }
+    return hw;
+  }
+
+  // Combineert 1B uit de leesbare tekst en uit de B64-JSON.
+  function analyzeHardware(text, data) {
+    var hw = emptyHardware();
+    var section = extractHardwareSection(text);
+    if (section) mergeHwText(hw, section);
+    if (data) {
+      var fromData = findKey(data, ["hardware_test_audit", "hardware_test_report", "hardware_test"]);
+      if (fromData && typeof fromData === "object") mergeHwJson(hw, fromData);
+    }
+    var parsed = tryJson(text);
+    if (isHardwareJson(parsed)) mergeHwJson(hw, parsed);
+    return hw;
+  }
+
+  function hwIncomplete(hw) {
+    if (!hw || !hw.present) return false;
+    if (hw.blocked_no_channel) return true;
+    if (hw.latency_max_s !== null && hw.latency_max_s > 30) return true;
+    if (hw.invert_battery_sign || hw.invert_grid_sign) return true;
+    var bad = ["geblokkeerd_geen_kanaal", "geen_kanaal", "timeout", "omgekeerd_teken",
+      "mislukt", "fout", "geblokkeerd", "niet_geslaagd"];
+    if (hw.codes.some(function (c) { return bad.indexOf(c) >= 0; })) return true;
+    if (["mislukt", "fout", "onvolledig", "geblokkeerd"].indexOf(String(hw.status || "").toLowerCase()) >= 0) return true;
+    if (hw.duur_s !== null && hw.min_duur_s !== null && hw.duur_s + 0.5 < hw.min_duur_s) return true;
+    return false;
+  }
+
+  function hwDisplay(hw) {
+    if (!hw || !hw.present) return null;
+    return {
+      eindoordeel: hw.eindoordeel, status: hw.status,
+      duur_s: hw.duur_s, min_duur_s: hw.min_duur_s, max_duur_s: hw.max_duur_s,
+      latency_max_s: hw.latency_max_s,
+      invert_battery_sign: hw.invert_battery_sign,
+      invert_grid_sign: hw.invert_grid_sign,
+      blocked_no_channel: hw.blocked_no_channel,
+      codes: hw.codes, p1_accu_consistent: hw.p1_accu_consistent,
+      ramp_w_per_s: hw.ramp_w_per_s, faalreden: hw.faalreden,
+      klant_samenvatting: hw.klant_samenvatting
+    };
+  }
+
+  // --- Extra triage-checks (zelfde regels als scripts/analyze_diag.py) ---
+  function founderId(text) {
+    var m = String(text || "").match(/\bFOUNDER[\s_-]?0*(\d{1,4})\b/i);
+    if (m) {
+      var n = parseInt(m[1], 10);
+      if (n >= 1 && n <= 10) return "FOUNDER-" + ("0000" + n).slice(-4);
+    }
+    return null;
+  }
+
+  function walkObjects(obj, fn) {
+    if (Array.isArray(obj)) {
+      obj.forEach(function (v) { walkObjects(v, fn); });
+    } else if (obj && typeof obj === "object") {
+      fn(obj);
+      Object.keys(obj).forEach(function (k) { walkObjects(obj[k], fn); });
+    }
+  }
+
+  function signMismatch(data, text) {
+    var targetKeys = ["doelvermogen", "doelvermogen_w", "target_power", "target_power_w",
+      "setpoint", "setpoint_w", "gevraagd_vermogen", "dispatch_power", "opdracht_w",
+      "commando_w", "power_setpoint", "doel_w"];
+    var measuredKeys = ["gemeten_vermogen", "gemeten_vermogen_w", "measured_power",
+      "measured_power_w", "actueel_vermogen", "actual_power", "battery_w", "batterij_w",
+      "accu_w", "gemeten_delta_w", "inverter_w", "omvormer_w", "p_accu",
+      "battery_power", "accu_vermogen"];
+    function pick(obj, keys) {
+      var found = null;
+      Object.keys(obj).forEach(function (k) {
+        if (found === null && keys.indexOf(k.toLowerCase()) >= 0) {
+          var n = firstNumber(obj[k]);
+          if (n !== null) found = n;
+        }
+      });
+      return found;
+    }
+    var hit = false;
+    if (data) {
+      walkObjects(data, function (obj) {
+        if (hit) return;
+        var t = pick(obj, targetKeys), m = pick(obj, measuredKeys);
+        if (t !== null && m !== null && Math.abs(t) >= 50 && Math.abs(m) >= 50 && t * m < 0) hit = true;
+      });
+    }
+    if (hit) return true;
+    var lines = String(text || "").split(/\r\n|\r|\n/);
+    function labeled(line, labels) {
+      for (var i = 0; i < labels.length; i++) {
+        var m = line.match(new RegExp(labels[i] + "\\s*[:=]\\s*(-?\\d+(?:[.,]\\d+)?)", "i"));
+        if (m) return parseFloat(m[1].replace(",", "."));
+      }
+      return null;
+    }
+    var targetL = ["doelvermogen", "target[\\s_-]?power", "setpoint", "commando[\\s_-]?w",
+      "opdracht[\\s_-]?w", "gevraagd[\\s_-]?vermogen"];
+    var measuredL = ["gemeten[\\s_-]?vermogen", "measured[\\s_-]?power", "batterij[\\s_-]?w",
+      "battery[\\s_-]?w", "accu[\\s_-]?w", "actueel[\\s_-]?vermogen", "inverter[\\s_-]?w",
+      "omvormer[\\s_-]?w"];
+    for (var i = 0; i < lines.length; i++) {
+      var t = labeled(lines[i], targetL);
+      if (t === null || Math.abs(t) < 50) continue;
+      for (var j = i; j < Math.min(i + 4, lines.length); j++) {
+        var m = labeled(lines[j], measuredL);
+        if (m !== null && Math.abs(m) >= 50 && t * m < 0) return true;
+      }
+    }
+    return false;
+  }
+
+  function haRestartTransient(text) {
+    return /502\s*bad\s*gateway|bad\s*gateway|broken\s*pipe|connection\s*reset|service\s*unavailable|upstream\s*connect\s*error/i.test(String(text || ""));
+  }
+
+  function phaseValues(obj) {
+    var values = { "1": null, "2": null, "3": null };
+    Object.keys(obj).forEach(function (k) {
+      var kl = String(k).toLowerCase().replace(/[^a-z0-9]/g, "");
+      ["1", "2", "3"].forEach(function (p) {
+        var names = ["l" + p, "fase" + p, "fasel" + p, "l" + p + "w", "l" + p + "power",
+          "strooml" + p, "ctl" + p, "p1l" + p, "phase" + p];
+        if (names.indexOf(kl) >= 0) {
+          var n = firstNumber(obj[k]);
+          if (n !== null) values[p] = n;
+        }
+      });
+    });
+    if (values["1"] !== null && values["2"] !== null && values["3"] !== null) {
+      return [values["1"], values["2"], values["3"]];
+    }
+    return null;
+  }
+
+  function mixedSign(values) {
+    return values.some(function (v) { return v > 0; }) &&
+      values.some(function (v) { return v < 0; });
+  }
+
+  function sumMatchesTotal(phases, total) {
+    if (total === null) return true;
+    var sum = phases.reduce(function (a, b) { return a + b; }, 0);
+    return Math.abs(sum - total) <= Math.max(100, 0.15 * Math.abs(total));
+  }
+
+  function totalNumber(obj) {
+    var totalKeys = ["totaal_w", "total_power", "p1_w", "net_w", "vermogen_w",
+      "p_total", "netto_w", "huisverbruik_w"];
+    var found = null;
+    Object.keys(obj).forEach(function (k) {
+      if (found === null && totalKeys.indexOf(k.toLowerCase()) >= 0) {
+        var n = firstNumber(obj[k]);
+        if (n !== null) found = n;
+      }
+    });
+    return found;
+  }
+
+  function ctPhaseBalance(data, text) {
+    if (data) {
+      var hit = false;
+      walkObjects(data, function (obj) {
+        if (hit) return;
+        var phases = phaseValues(obj);
+        if (phases && mixedSign(phases) && sumMatchesTotal(phases, totalNumber(obj))) hit = true;
+      });
+      if (hit) return true;
+    }
+    var phases = {}, total = null;
+    String(text || "").split(/\r\n|\r|\n/).forEach(function (line) {
+      var m = line.match(/\b(?:L|Fase[ _-]?)([123])\b\s*[:=]\s*(-?\d+(?:[.,]\d+)?)/i);
+      if (m) phases[m[1]] = parseFloat(m[2].replace(",", "."));
+      var t = line.match(/\b(?:totaal|total|p1|net)[_\s-]?(?:w|vermogen)?\b\s*[:=]\s*(-?\d+(?:[.,]\d+)?)/i);
+      if (t) total = parseFloat(t[1].replace(",", "."));
+    });
+    if (phases["1"] !== undefined && phases["2"] !== undefined && phases["3"] !== undefined) {
+      var ordered = [phases["1"], phases["2"], phases["3"]];
+      return mixedSign(ordered) && sumMatchesTotal(ordered, total);
+    }
+    return false;
+  }
+
+  function shadowModeActive(data, text) {
+    var shadow = false;
+    if (data) {
+      shadow = toBool(findKey(data, ["shadow_mode", "schaduwmodus", "shadow", "inleerfase"])) === true;
+      var mode = findKey(data, ["mode", "modus", "current_mode", "besturing"]);
+      if (typeof mode === "string" && /shadow|schaduw/i.test(mode)) shadow = true;
+    }
+    if (shadow) return true;
+    var days = data ? firstNumber(findKey(data, ["dagen_geleerd", "leer_dagen",
+      "dagen_in_leerfase", "learning_days", "days_learning", "dagen_sinds_start"])) : null;
+    var question = /waarom|stuurt(?:\s+\w+){0,3}\s+niet|nog niet sturen|wanneer gaat|inleer|leerfase|shadow|schaduw/i.test(String(text || ""));
+    return days !== null && days < 7 && question;
   }
 
   function cleanLabelValue(s) {
@@ -1041,14 +1609,20 @@ de werking.
   }
 
   // --- GitHub-ticket: korte URL, volledige rapporttekst naar klembord ---
-  var TICKET_INFO = "GitHub Ticket wordt geopend \u2014 sleep uw gedownloade .txt-diagnosebestand in het ticket (of plak met Ctrl+V) zodat alle B64-gegevens meekomen.";
+  var TICKET_INFO = "GitHub Ticket wordt geopend \u2014 sleep uw gedownloade diagnose- of hardware-testbestand in het ticket (of plak met Ctrl+V) zodat alle gegevens meekomen.";
 
   function buildTicketUrl() {
     var base = "https://github.com/markvliegen2-arch/arvis-support/issues/new?template=support.yml";
     if (!currentData) return base;
-    function val(candidates) { return fmt(findKey(currentData, candidates)); }
+    function oneLine(value) {
+      return sanitizeText(String(value)).text.replace(/\s+/g, " ").trim();
+    }
+    function val(candidates) { return oneLine(fmt(findKey(currentData, candidates))); }
     var versionLine = val(["version", "arvis_version", "versie"]);
     var actionLine = val(["action", "actie", "current_action", "mode"]);
+    var founder = founderInput && founderInput.value
+      ? founderInput.value.trim().toUpperCase()
+      : "";
     var title = "[Support] ARVIS" + (versionLine !== "\u2014" ? " " + versionLine : "") +
                 (actionLine !== "\u2014" ? " \u2014 " + actionLine : "");
     title = title.slice(0, 80);
@@ -1062,9 +1636,20 @@ de werking.
       "SoC: " + val(["soc", "state_of_charge", "laadpercentage"]),
       "Batterij-eta: " + val(["battery_eta", "batterij_eta", "eta", "eta_status"]),
       "2R2C-twin: " + val(["2r2c_status", "2r2c", "2r2c_twin", "twin_status", "thermal_twin_status"]),
-      "",
-      "Let op: het volledige diagnoserapport (incl. ARVIS_DIAG_B64) is apart toegevoegd (klembord/bijlage) \u2014 zie hieronder."
+      ""
     ];
+    if (founder) bodyLines.push("Founder-ID: " + founder, "");
+    if (currentHardware && currentHardware.present) {
+      var hwLine = "Hardware-test: " + oneLine(currentHardware.eindoordeel || currentHardware.status || "aanwezig");
+      if (currentHardware.latency_max_s !== null) hwLine += " | latency " + currentHardware.latency_max_s.toFixed(1) + " s";
+      if (currentHardware.invert_battery_sign) hwLine += " | batterij-teken omgekeerd";
+      if (currentHardware.invert_grid_sign) hwLine += " | net/P1-teken omgekeerd";
+      if (currentHardware.blocked_no_channel) hwLine += " | geen kanaal";
+      bodyLines.push(hwLine, "");
+    }
+    bodyLines.push(
+      "Let op: het volledige diagnoserapport (incl. ARVIS_DIAG_B64) of hardware-testrapport (1B) is apart toegevoegd (klembord/bijlage) \u2014 zie hieronder."
+    );
     var body = bodyLines.join("\n");
     var url = base + "&title=" + encodeURIComponent(title) + "&body=" + encodeURIComponent(body);
     while (url.length > 3500 && body.length > 0) {
@@ -1328,27 +1913,64 @@ de werking.
       }
     }
 
-    var rows = [
-      { k: "Versie", v: findKey(data, ["version", "arvis_version", "versie"]) },
-      { k: "Driver / Profiel", v: findKey(data, ["driver", "driver_name", "profiel", "profile"]) },
-      { k: "Actie", v: findKey(data, ["action", "actie", "current_action", "mode"]),
-        level: antiPendel ? "warn" : null, pill: antiPendel ? "Houdtijd actief" : null },
-      { k: "Gezondheid", v: healthVal, level: healthLevel, pill: healthPill },
-      { k: "Batterij-temp", v: tempVal, level: tempLevel, pill: tempPill },
-      { k: "SoC", v: socVal },
-      { k: "BMS-limieten", v: bmsVal, level: bmsLevel, pill: bmsPill },
-      { k: "Discharge-blokkade", v: dischargeVal, level: dischargeLevel, pill: dischargePill },
-      { k: "Batterij-eta status (leermodus)", v: etaDisplayVal,
-        level: learning ? "warn" : null, pill: learning ? "Leermodus" : null },
-      { k: "2R2C-twin status", v: twinDisplay !== null ? twinDisplay : twinExisting,
-        level: twinLevel, pill: twinPill }
-    ];
+    function hardwareStatRows() {
+      var hw = currentHardware;
+      if (!hw || !hw.present) return [];
+      var hwRows = [];
+      var incomplete = hwIncomplete(hw);
+      hwRows.push({ k: "Hardware-test", v: hw.eindoordeel || hw.status || "aanwezig",
+        level: incomplete ? "warn" : "ok", pill: incomplete ? "Onvolledig" : "OK" });
+      if (hw.latency_max_s !== null) {
+        hwRows.push({ k: "HW latency (max)", v: hw.latency_max_s.toFixed(2) + " s",
+          level: hw.latency_max_s > 30 ? "bad" : "ok",
+          pill: hw.latency_max_s > 30 ? "> 30 s" : "OK" });
+      }
+      if (hw.blocked_no_channel) {
+        hwRows.push({ k: "HW kanaal", v: "geen kanaal", level: "bad", pill: "Geblokkeerd" });
+      }
+      if (hw.invert_battery_sign) {
+        hwRows.push({ k: "HW teken batterij", v: "omgekeerd", level: "warn", pill: "Let op" });
+      }
+      if (hw.invert_grid_sign) {
+        hwRows.push({ k: "HW teken net/P1", v: "omgekeerd", level: "warn", pill: "Let op" });
+      }
+      if (hw.p1_accu_consistent === false) {
+        hwRows.push({ k: "HW P1/accu", v: "niet consistent", level: "warn", pill: "Let op" });
+      }
+      return hwRows;
+    }
+
+    var hasCore = findKey(data, ["version", "arvis_version", "versie"]) !== undefined ||
+      findKey(data, ["action", "actie", "current_action"]) !== undefined;
+    var rows = hardwareStatRows();
+    if (hasCore) {
+      rows = [
+        { k: "Versie", v: findKey(data, ["version", "arvis_version", "versie"]) },
+        { k: "Driver / Profiel", v: findKey(data, ["driver", "driver_name", "profiel", "profile"]) },
+        { k: "Actie", v: findKey(data, ["action", "actie", "current_action", "mode"]),
+          level: antiPendel ? "warn" : null, pill: antiPendel ? "Houdtijd actief" : null },
+        { k: "Gezondheid", v: healthVal, level: healthLevel, pill: healthPill },
+        { k: "Batterij-temp", v: tempVal, level: tempLevel, pill: tempPill },
+        { k: "SoC", v: socVal },
+        { k: "BMS-limieten", v: bmsVal, level: bmsLevel, pill: bmsPill },
+        { k: "Discharge-blokkade", v: dischargeVal, level: dischargeLevel, pill: dischargePill },
+        { k: "Batterij-eta status (leermodus)", v: etaDisplayVal,
+          level: learning ? "warn" : null, pill: learning ? "Leermodus" : null },
+        { k: "2R2C-twin status", v: twinDisplay !== null ? twinDisplay : twinExisting,
+          level: twinLevel, pill: twinPill }
+      ].concat(rows);
+    }
     statsEl.innerHTML = rows.map(function (r) {
       var pill = r.level ? '<span class="pill ' + r.level + '">' + escapeHtml(r.pill || "") + "</span>" : "";
       return '<div class="stat' + (r.level ? " " + r.level : "") + '"><div class="k">' + escapeHtml(r.k) +
         '</div><div class="v">' + escapeHtml(fmt(r.v)) + "</div>" + pill + "</div>";
     }).join("");
-    badgesEl.innerHTML = buildBadges(data, warnings).map(function (b) {
+
+    var badgeList = buildBadges(data, warnings);
+    triageChipsEl.innerHTML = badgeList.filter(function (b) { return b.label; }).map(function (b) {
+      return '<span class="chip ' + b.level + '">' + escapeHtml(b.label) + "</span>";
+    }).join("");
+    badgesEl.innerHTML = badgeList.map(function (b) {
       return '<div class="badge ' + b.level + '"><strong>' + escapeHtml(b.title) +
         '</strong>' + b.text + "</div>";
     }).join("");
@@ -1357,20 +1979,197 @@ de werking.
       ? warnings.slice(-10).map(function (w) { return "<li>" + escapeHtml(fmt(w)) + "</li>"; }).join("")
       : "<li>Geen recente waarschuwingen in het rapport.</li>";
 
-    ticketLinkEl.href = buildTicketUrl();
-    renderPlan(data);
+    if (hasCore) renderPlan(data);
+    else planCardEl.classList.add("hidden");
 
     rawJsonEl.textContent = currentPretty;
     resultCard.classList.remove("hidden");
-    copyBtn.disabled = false;
+    updateGates();
   }
+
+  // --- Privacy-sanitization vóór kopiëren / de AI-prompt ---
+  function sanitizeText(input) {
+    var text = String(input || "");
+    var counts = {};
+    function sub(name, re, replacement) {
+      text = text.replace(re, function () {
+        counts[name] = (counts[name] || 0) + 1;
+        return replacement;
+      });
+    }
+    sub("sleutel", /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+      "[ED25519-SLEUTEL GEMASKEERD]");
+    sub("sleutel", /\bed25519[:_\s-]*[A-Za-z0-9+/=_-]{20,}/gi, "ed25519:[GEMASKEERD]");
+    sub("token", /\b(api[_-]?key|token|secret|password|wachtwoord|private[_-]?key|public[_-]?key|access[_-]?token|refresh[_-]?token)\b(\s*[:=]\s*["']?)([A-Za-z0-9+/=_.:\-]{6,})/gi, "$1$2[GEMASKEERD]");
+    sub("token", /\bBearer\s+[A-Za-z0-9\-._~+/]+=*/gi, "Bearer [GEMASKEERD]");
+    sub("token", /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}/g, "[JWT GEMASKEERD]");
+    sub("token", /\b(gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})\b/g, "[TOKEN GEMASKEERD]");
+    sub("e-mail", /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, "[E-MAIL GEMASKEERD]");
+    sub("GPS", /\b(-?\d{1,3}\.\d{4,})\s*[,;]\s*(-?\d{1,3}\.\d{4,})\b/g, "[GPS GEMASKEERD]");
+    sub("GPS", /\b(lat(?:itude)?|lon(?:gitude)?|breedtegraad|lengtegraad)\b(\s*[:=]\s*["']?)-?\d{1,3}(?:\.\d+)?/gi, "$1$2[GEMASKEERD]");
+    sub("GPS", /\b\d{1,3}\s*°\s*\d{1,2}\s*['′]\s*\d{1,2}(?:[.,]\d+)?\s*["″]?\s*[NSEW]\b/gi, "[GPS GEMASKEERD]");
+    var total = 0;
+    Object.keys(counts).forEach(function (k) { total += counts[k]; });
+    return { text: text, counts: counts, total: total };
+  }
+
+  function fallbackCopy(text) {
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); } catch (e) { /* klembord geweigerd */ }
+    document.body.removeChild(ta);
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).catch(function () { fallbackCopy(text); });
+    }
+    fallbackCopy(text);
+    return Promise.resolve();
+  }
+
+  // --- Pre-flight poortwachter ---
+  var pfA = document.getElementById("pfA");
+  var pfB = document.getElementById("pfB");
+  var pfC = document.getElementById("pfC");
+  var founderInput = document.getElementById("founderId");
+  var gateAlert = document.getElementById("gateAlert");
+  var aiHint = document.getElementById("aiHint");
+  var blockedByUnavailable = false;
+  var unavailableLines = [];
+
+  function preflightOk() {
+    return pfA.checked && pfB.checked && pfC.checked;
+  }
+
+  function detectUnavailable(text) {
+    var lines = String(text || "").split(/\r\n|\r|\n/);
+    var entityRe = /\b(?:sensor|binary_sensor|number|select|input_number|input_boolean|climate|switch)\.[a-z0-9_]+\b/i;
+    var criticalRe = /(p1|omvormer|inverter|warmtepomp|wp[_\s-]|goodwe|huawei|solaredge|victron|sessy|marstek|accu|batterij|battery|netmeter|energiemeter)/i;
+    var hits = [];
+    lines.forEach(function (line) {
+      if (!/(unavailable|niet beschikbaar|onbeschikbaar)/i.test(line)) return;
+      if (/niet\s+unavailable|not\s+unavailable|geen\s+unavailable/i.test(line)) return;
+      if (entityRe.test(line) || criticalRe.test(line)) hits.push(line.trim());
+    });
+    if (!hits.length) {
+      var m = String(text || "").match(/[^\n.]{0,80}\b(?:sensor|entiteit|entity|p1|omvormer|warmtepomp)[^\n.]{0,40}\b(?:is|zijn|staat|staan)?[^\n.]{0,20}(?:unavailable|niet beschikbaar)\b[^\n.]{0,80}/i);
+      if (m && !/niet\s+unavailable|not\s+unavailable|geen\s+unavailable/i.test(m[0])) hits.push(m[0].trim());
+    }
+    return hits.filter(function (v, i, a) { return a.indexOf(v) === i; }).slice(0, 4);
+  }
+
+  function refreshGateAlert() {
+    if (blockedByUnavailable) {
+      gateAlert.className = "alert error";
+      gateAlert.innerHTML = "<strong>🚫 Sensoren unavailable gedetecteerd.</strong> " +
+        "Dit is meestal een installatie- of koppelingsvraag en geen ARVIS-bug. Ga naar " +
+        "<a href=\"https://github.com/markvliegen2-arch/arvis-support/discussions/categories/q-a\" target=\"_blank\" rel=\"noopener\">GitHub Discussions → Q&amp;A</a> " +
+        "en open daar een vraag. Het supportformulier en de AI-prompt zijn geblokkeerd." +
+        (unavailableLines.length
+          ? "<ul>" + unavailableLines.map(function (l) {
+              return "<li><code>" + escapeHtml(l) + "</code></li>";
+            }).join("") + "</ul>"
+          : "");
+      gateAlert.classList.remove("hidden");
+    } else if (currentData && !preflightOk()) {
+      gateAlert.className = "alert warn";
+      gateAlert.textContent = "Vink eerst de drie pre-flight punten aan voordat u een AI-prompt kopieert of een ticket opent.";
+      gateAlert.classList.remove("hidden");
+    } else {
+      gateAlert.className = "alert warn hidden";
+      gateAlert.innerHTML = "";
+    }
+  }
+
+  function updateGates() {
+    var canAct = preflightOk() && !blockedByUnavailable;
+    var reportReady = !!currentData;
+    copyBtn.disabled = !(reportReady && canAct);
+    if (canAct) {
+      ticketLinkEl.classList.remove("disabled");
+      ticketLinkEl.removeAttribute("aria-disabled");
+      ticketLinkEl.href = buildTicketUrl();
+    } else {
+      ticketLinkEl.classList.add("disabled");
+      ticketLinkEl.setAttribute("aria-disabled", "true");
+      ticketLinkEl.removeAttribute("href");
+    }
+    Array.prototype.forEach.call(document.querySelectorAll(".ai-shortcut"), function (el) {
+      if (canAct && reportReady) el.classList.remove("disabled");
+      else el.classList.add("disabled");
+    });
+    if (aiShortcutsEl) {
+      if (canAct && reportReady) aiShortcutsEl.classList.remove("hidden");
+      else aiShortcutsEl.classList.add("hidden");
+    }
+    if (aiHint) aiHint.style.display = (canAct && reportReady) ? "" : "none";
+    refreshGateAlert();
+  }
+
+  function checkUnavailable(text) {
+    unavailableLines = detectUnavailable(text);
+    blockedByUnavailable = unavailableLines.length > 0;
+    updateGates();
+  }
+
+  [pfA, pfB, pfC].forEach(function (el) {
+    el.addEventListener("change", updateGates);
+  });
+  founderInput.addEventListener("input", function () {
+    if (preflightOk() && !blockedByUnavailable) ticketLinkEl.href = buildTicketUrl();
+  });
+
+  // --- AI-prompt: begrensd tot ARVIS-secties ---
+  var AI_SCOPE = "# ARVIS-SCOPE\n" +
+    "Analyseer uitsluitend de ARVIS-secties in dit rapport (10-seconden samenvatting, snapshot, " +
+    "MPC-scenario's, thermal twin, 1B. HARDWARE-TEST AUDIT en waarschuwingen). Stel NOOIT Home " +
+    "Assistant YAML-automations, templates of configuratiewijzigingen voor; verwijs daarvoor naar " +
+    "de ARVIS-documentatie.\n\n";
+
+  function buildAiPrompt() {
+    var prompt = document.getElementById("supportBotPrompt").textContent.trim();
+    var jsonPart = sanitizeText(currentPretty);
+    var reportPart = sanitizeText(reportEl.value || "");
+    var hwPart = "";
+    var masked = jsonPart.total + reportPart.total;
+    if (currentHardware && currentHardware.present) {
+      var hwPartSafe = sanitizeText(JSON.stringify(hwDisplay(currentHardware), null, 2));
+      masked += hwPartSafe.total;
+      hwPart = "\n\n# Hardware-test audit (1B)\n\n```json\n" + hwPartSafe.text + "\n```";
+    }
+    return {
+      text: AI_SCOPE + prompt +
+        "\n\n---\n\n# Uitgepakt ARVIS-diagnoserapport (JSON)\n\n```json\n" + jsonPart.text + "\n```" +
+        hwPart +
+        "\n\n# Origineel rapport van de gebruiker\n\n" + reportPart.text + "\n",
+      masked: masked
+    };
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll(".ai-shortcut"), function (link) {
+    link.addEventListener("click", function (e) {
+      if (link.classList.contains("disabled")) {
+        e.preventDefault();
+        return;
+      }
+      if (!currentData) return;
+      var built = buildAiPrompt();
+      copyText(built.text).then(function () {
+        showMessage("success", "<strong>AI-prompt gekopieerd.</strong> Plak hem in " +
+          link.getAttribute("data-ai") + " met Ctrl+V (of Cmd+V)." +
+          (built.masked ? " Privacy-sanitization: " + built.masked + " gevoelige waarde(n) gemaskeerd." : ""));
+      });
+    });
+  });
 
   // --- Betrouwbaar inladen: bestand = primair, klembord = secundair ---
   var IO_WARNING = "Het klembord kon niet volledig worden uitgelezen (op mobiel worden grote rapporten vaak afgekapt). Kies hierboven uw gedownloade .txt-bestand uit Downloads.";
 
-  function isCompleteDiag(text) {
-    return String(text || "").indexOf("ARVIS_DIAG_B64_START") >= 0 &&
-           String(text || "").indexOf("ARVIS_DIAG_B64_END") >= 0;
+  function isCompleteReport(text) {
+    return extractB64Payload(text) !== null || extractHardwareSection(text) !== null;
   }
   function showIoWarning() {
     ioWarningEl.textContent = IO_WARNING;
@@ -1443,7 +2242,7 @@ de werking.
         return;
       }
       reportEl.value = String(text);
-      if (!isCompleteDiag(text)) {
+      if (!isCompleteReport(text)) {
         showIoWarning();
         focusReportForManualPaste();
         return;
@@ -1460,11 +2259,14 @@ de werking.
   reportEl.addEventListener("paste", function () {
     setTimeout(function () {
       var value = reportEl.value || "";
-      if (value.indexOf("ARVIS_DIAG_B64_START") >= 0 && value.indexOf("ARVIS_DIAG_B64_END") < 0) {
+      if (value.indexOf("ARVIS_DIAG_B64_START") >= 0 &&
+          value.indexOf("ARVIS_DIAG_B64_END") < 0 &&
+          !extractHardwareSection(value)) {
         showIoWarning();
       } else {
         hideIoWarning();
       }
+      checkUnavailable(value);
     }, 0);
   });
 
@@ -1474,24 +2276,47 @@ de werking.
     analyzeBtn.disabled = true;
     analyzeBtn.textContent = "Bezig met analyseren \u2026";
 
+    function resetResult() {
+      resultCard.classList.add("hidden");
+      planCardEl.classList.add("hidden");
+      copyBtn.disabled = true;
+      currentData = null;
+      currentHardware = null;
+      currentPretty = "";
+    }
+
+    function finishHardware(hw) {
+      currentHardware = hw;
+      currentData = { hardware_test_audit: hwDisplay(hw) };
+      currentPretty = JSON.stringify(currentData, null, 2);
+      render(currentData);
+      showMessage("success",
+        "<strong>Hardware-testrapport herkend (1B. HARDWARE-TEST AUDIT).</strong> " +
+        "Zie de statuskaart hieronder.");
+      resultCard.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
     function finishWithFallback(sourceText, reason, detail) {
       var parsed = parseReadableReport(sourceText);
       var hasArvis = /ARVIS/i.test(sourceText);
-      if (!parsed || (parsed.count === 0 && !hasArvis)) return false;
-      currentData = parsed.fields;
+      var hw = analyzeHardware(sourceText, null);
+      if ((!parsed || parsed.count === 0) && !hasArvis && !hw.present) return false;
+      currentHardware = hw;
+      currentData = parsed ? parsed.fields : {};
+      if (hw.present) currentData.hardware_test_audit = hwDisplay(hw);
       currentPretty = JSON.stringify(currentData, null, 2);
       render(currentData);
       if (reason === "b64") {
         showMessage("success",
           "<strong>B64-blok kon niet worden uitgepakt — leesbare tekst gebruikt.</strong> " +
           "De statuskaart is automatisch gevuld uit de tekst van het rapport. " +
-          "De knop <strong>Kopieer complete AI-analyse prompt</strong> bevat het volledige rapport." +
+          "De knop <strong>Kopieer AI-prompt + rapport</strong> bevat het volledige rapport." +
           (detail ? " <small>(reden: " + escapeHtml(detail) + ")</small>" : ""));
       } else {
         showMessage("success",
           "<strong>Geen ARVIS_DIAG_B64-blok gevonden — leesbare tekst gebruikt.</strong> " +
           "De statuskaart is automatisch gevuld uit de tekst van het rapport. " +
-          "De knop <strong>Kopieer complete AI-analyse prompt</strong> bevat het volledige rapport.");
+          "De knop <strong>Kopieer AI-prompt + rapport</strong> bevat het volledige rapport.");
       }
       resultCard.scrollIntoView({ behavior: "smooth", block: "start" });
       return true;
@@ -1504,41 +2329,58 @@ de werking.
           var parsedData = await decodeB64Zlib(payload);
           if (parsedData && typeof parsedData === "object") {
             currentData = parsedData;
+            currentHardware = analyzeHardware(text, parsedData);
             currentPretty = JSON.stringify(currentData, null, 2);
             render(currentData);
             showMessage("success", "<strong>Rapport uitgepakt.</strong> Zie de statuskaart hieronder.");
+            checkUnavailable(text);
             resultCard.scrollIntoView({ behavior: "smooth", block: "start" });
             return;
           }
           throw new Error("Geen JSON-object in het B64-blok");
         } catch (err) {
-          // decompressie/parse mislukt -> slimme tekstfallback hieronder
+          // decompressie/parse mislukt -> hardware-sectie of tekstfallback
+          var hwFallback = analyzeHardware(text, null);
+          if (hwFallback.present) {
+            finishHardware(hwFallback);
+            checkUnavailable(text);
+            return;
+          }
           var detail = err && err.message && String(err.message).trim()
             ? String(err.message).slice(0, 160)
             : (err && err.name ? String(err.name) : "onbekend");
-          if (finishWithFallback(text, "b64", detail)) return;
-          resultCard.classList.add("hidden");
-          copyBtn.disabled = true;
-          currentData = null;
-          currentPretty = "";
+          if (finishWithFallback(text, "b64", detail)) {
+            checkUnavailable(text);
+            return;
+          }
+          resetResult();
           showMessage("error",
             "<strong>Het rapport kon niet worden uitgepakt en bevat geen leesbare ARVIS-status.</strong> " +
             "Controleer of u het volledige, ongekorte rapport heeft geplakt (inclusief het blok tussen " +
             "<code>ARVIS_DIAG_B64_START</code> en <code>ARVIS_DIAG_B64_END</code>), of plak een .txt/.log-bestand. " +
             "<small>(reden: " + escapeHtml(detail) + ")</small>");
+          checkUnavailable(text);
           return;
         }
       }
-      // Geen B64-blok aanwezig -> direct de leesbare tekst parsen.
-      if (finishWithFallback(text, "missing")) return;
-      resultCard.classList.add("hidden");
-      copyBtn.disabled = true;
-      currentData = null;
-      currentPretty = "";
+      // Geen B64-blok: hardware-testrapport of leesbare tekst parsen.
+      var hwOnly = analyzeHardware(text, null);
+      if (hwOnly.present) {
+        finishHardware(hwOnly);
+        checkUnavailable(text);
+        return;
+      }
+      if (finishWithFallback(text, "missing")) {
+        checkUnavailable(text);
+        return;
+      }
+      resetResult();
       showMessage("error",
-        "<strong>Geen herkenbaar ARVIS-diagnoserapport gevonden.</strong> Plak het volledige " +
-        "<strong>ARVIS DIAGNOSE RAPPORT</strong> (met of zonder <code>ARVIS_DIAG_B64</code>-blok), " +
-        "of upload een .txt/.log-bestand van het rapport.");
+        "<strong>Geen herkenbaar ARVIS-rapport gevonden.</strong> Plak het volledige " +
+        "<strong>ARVIS DIAGNOSE RAPPORT</strong> (met <code>ARVIS_DIAG_B64</code>) of een " +
+        "<strong>hardware_test_audit.txt</strong> (sectie <code>1B. HARDWARE-TEST AUDIT</code>), " +
+        "of upload een .txt/.log/.json-bestand van het rapport.");
+      checkUnavailable(text);
     } finally {
       analyzeBtn.disabled = false;
       analyzeBtn.textContent = "Analyseer Rapport";
@@ -1548,41 +2390,42 @@ de werking.
   // Ticket openen: volledige rapporttekst naar klembord, URL zelf blijft kort
   // (alleen titel + 10-seconden samenvatting) zodat er nooit een 414 volgt.
   ticketLinkEl.addEventListener("click", async function (e) {
+    if (ticketLinkEl.classList.contains("disabled") || blockedByUnavailable || !preflightOk()) {
+      e.preventDefault();
+      gateAlert.className = "alert warn";
+      gateAlert.innerHTML = blockedByUnavailable
+        ? "Het supportformulier is geblokkeerd: er zijn sensoren <code>unavailable</code>. Gebruik <a href=\"https://github.com/markvliegen2-arch/arvis-support/discussions/categories/q-a\" target=\"_blank\" rel=\"noopener\">GitHub Discussions → Q&amp;A</a>."
+        : "Vink eerst de drie pre-flight punten aan voordat u een ticket opent.";
+      gateAlert.classList.remove("hidden");
+      if (!blockedByUnavailable) pfA.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
     e.preventDefault();
     var full = String(reportEl.value || "").trim();
-    if (full && navigator.clipboard && navigator.clipboard.writeText) {
-      try { await navigator.clipboard.writeText(full); } catch (err) { /* klembord geweigerd: gebruiker plakt het bestand handmatig */ }
-    }
+    if (full) await copyText(full);
     ticketInfoEl.textContent = TICKET_INFO;
     ticketInfoEl.classList.remove("hidden");
     window.open(buildTicketUrl(), "_blank", "noopener");
   });
 
   copyBtn.addEventListener("click", async function () {
-    if (!currentData) return;
-    var prompt = document.getElementById("supportBotPrompt").textContent.trim();
-    var full =
-      prompt +
-      "\n\n---\n\n# Uitgepakt ARVIS-diagnoserapport (JSON)\n\n```json\n" +
-      currentPretty +
-      "\n```\n\n# Origineel rapport van de gebruiker\n\n" +
-      (reportEl.value || "").trim() + "\n";
-    try {
-      await navigator.clipboard.writeText(full);
-    } catch (err) {
-      var ta = document.createElement("textarea");
-      ta.value = full;
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand("copy");
-      document.body.removeChild(ta);
-    }
-    var original = copyBtn.textContent;
+    if (!currentData || blockedByUnavailable || !preflightOk()) return;
+    var built = buildAiPrompt();
+    await copyText(built.text);
+    var original = "Kopieer AI-prompt + rapport";
     copyBtn.textContent = "Gekopieerd ✓ Plak het nu in uw AI-chat";
     aiShortcutsEl.classList.remove("hidden");
-    showMessage("success", "Gekopieerd naar klembord! Open hieronder je favoriete AI-chat en plak met Ctrl+V (of Cmd+V).");
+    showMessage("success",
+      "Gekopieerd naar klembord!" +
+      (built.masked
+        ? " Privacy-sanitization: " + built.masked + " gevoelige waarde(n) gemaskeerd."
+        : " Geen gevoelige waarden gevonden.") +
+      " Open hieronder je favoriete AI-chat en plak met Ctrl+V (of Cmd+V).");
     setTimeout(function () { copyBtn.textContent = original; }, 3500);
   });
+
+  // Beginstand: ticket en AI-knoppen pas vrijgeven na de pre-flight.
+  updateGates();
 })();
 </script>
 </body>

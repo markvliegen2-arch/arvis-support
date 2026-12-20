@@ -37,13 +37,20 @@ jobs:
           while IFS= read -r label; do
             [ -z "$label" ] && continue
             case "$label" in
-              rapport-compleet)   color="10b981" ;;
-              rapport-incompleet) color="f59e0b" ;;
-              ct-waarschuwing)    color="ef4444" ;;
-              leermodus)          color="f59e0b" ;;
-              dispatch-mismatch)  color="ef4444" ;;
-              discharge-blokkade) color="f59e0b" ;;
-              *)                  color="8fa8a8" ;;
+              rapport-compleet)      color="10b981" ;;
+              rapport-incompleet)    color="f59e0b" ;;
+              ct-waarschuwing)       color="ef4444" ;;
+              leermodus)             color="f59e0b" ;;
+              dispatch-mismatch)     color="ef4444" ;;
+              discharge-blokkade)    color="f59e0b" ;;
+              hardware-setup)        color="ef4444" ;;
+              HW_TEST_ONVOLLEDIG)    color="f97316" ;;
+              DISPATCH_SIGN_MISMATCH) color="ef4444" ;;
+              HA_RESTART_TRANSIENT)  color="6b7280" ;;
+              CT_FASE_BALANS_INFO)   color="3b82f6" ;;
+              SHADOW_MODE_ACTIEF)    color="8b5cf6" ;;
+              FOUNDER_TESTER)        color="eab308" ;;
+              *)                     color="8fa8a8" ;;
             esac
             gh label create "$label" --color "$color" --force \
               --repo "${{ github.repository }}" || true
