@@ -199,6 +199,151 @@ class AnalyzeDiagTests(unittest.TestCase):
         self.assertFalse(result["valid"])
         self.assertIn("niet leesbaar", summary)
 
+    # --- v0.9.204-statusblokken -------------------------------------------
+
+    def v09204(self):
+        data = json.loads(json.dumps(DIAG))
+        data.update({
+            "versie": "0.9.204",
+            "pendel": {
+                "aantal": 11, "drempel": 10, "venster_s": 3600,
+                "vergrendeld": False, "gedetecteerd": 1,
+                "laatste_modus": "discharge",
+            },
+            "twin_stagnatie": {
+                "uren": 168.0, "pct": 79.0, "vergrendeld": True,
+                "venster_uren": 168, "drempel_pct": 80.0, "checks": 12,
+            },
+            "eta_wacht": {
+                "geslaagd": True, "drempel_delta": 0.05, "vergrendeld": True,
+                "metingen": 8, "laatste_eta": 0.91, "laatste_ingreep_ts": None,
+                "span_uren": 72.5, "delta": 0.001,
+            },
+            "dispatch_status": {
+                "bms_guard": {
+                    "actief": True, "gevraagd_w": -2400, "bms_limiet_w": -1800,
+                    "reden": "BMS-ontlaadlimiet", "laatste_cap_ts": None,
+                    "leeftijd_s": 12.5,
+                },
+            },
+            "koude_status": {
+                "battery_temp_c": 77.0, "temp_eenheid_bron": "°f",
+            },
+            "netlimiet_per_fase_w": 5750.0,
+            "netlimiet_totaal_w": 17250.0,
+            "aantal_fasen": 3,
+            "besparing_counterfactual_eur": 12.345,
+        })
+        return data
+
+    def test_v09204_statusblokken_uit_json(self):
+        result, summary = self.run_analysis(full_report(self.v09204()))
+        self.assertTrue(result["valid"])
+        for label in ("PENDEL_WACHT_INGEGREPEN", "TWIN_WACHT_VERGRENDELD",
+                      "ETA_WACHT_VERGRENDELD", "BMS_GUARD_ACTIEF"):
+            self.assertIn(label, result["labels"], label)
+        self.assertIn("Zelf-genezende PendelWacht greep veilig in", summary)
+        self.assertIn("Twin-wacht", summary)
+        self.assertIn("Eta-wacht", summary)
+        self.assertIn("3-fase", summary)
+        self.assertIn("5750", summary)
+        self.assertIn("EUR 12.35", summary)
+
+    def test_v09204_statusblokken_uit_leesbare_2b(self):
+        tekst = "\n".join([
+            "=== 2B. 2R2C-TWIN, ANTI-PENDEL & DIEPE STATUS ===",
+            'Pendel-wacht  : {"aantal": 11, "gedetecteerd": 2, "vergrendeld": false, "laatste_modus": "charge"}',
+            'Twin-wacht    : {"pct": 81.5, "uren": 170.0, "vergrendeld": false}',
+            'Eta-wacht     : {"laatste_eta": 0.9, "span_uren": 74.0, "vergrendeld": false}',
+            "Land & Limiet  : NL (bron=p1) | totaal=17250.0W | fase=5750.0W | 3-fase",
+            "Batterij-temp  : 25.0 C | temp-bron: °f",
+            "=== ARVIS_DIAG_B64_START ===",
+            b64(DIAG),
+            "=== ARVIS_DIAG_B64_END ===",
+        ])
+        result, summary = self.run_analysis(tekst)
+        self.assertIn("PENDEL_WACHT_INGEGREPEN", result["labels"])
+        self.assertIn("Pendel-wacht", summary)
+        self.assertIn("170", summary)
+        self.assertIn("74", summary)
+
+    def test_geblokkeerd_soc_is_veilige_voorzorg(self):
+        audit = json.loads(json.dumps(DIAG["hardware_test_audit"]))
+        audit["eindoordeel"] = "geblokkeerd"
+        audit["status"] = "geblokkeerd"
+        audit["stappen"][0]["code"] = "geblokkeerd_soc"
+        result, summary = self.run_analysis(audit_text(audit))
+        self.assertIn("HW_TEST_SOC_OVERGESLAGEN", result["labels"])
+        self.assertNotIn("HW_TEST_ONVOLLEDIG", result["labels"])
+        self.assertIn("geen hardwarefout", summary)
+        self.assertIn("30%", summary)
+
+    def test_geblokkeerd_soc_met_timeout_blijft_echte_fout(self):
+        audit = json.loads(json.dumps(DIAG["hardware_test_audit"]))
+        audit["stappen"][0]["code"] = "geblokkeerd_soc"
+        audit["stappen"].append({
+            "nummer": 3, "naam": "ontlaadpuls", "commando_w": -800,
+            "battery_w_na": -250.0, "net_w_na": 250.0, "latency_s": 2.0,
+            "code": "timeout",
+        })
+        result, _ = self.run_analysis(audit_text(audit))
+        self.assertIn("HW_TEST_ONVOLLEDIG", result["labels"])
+
+    def test_mismatch_en_error_code_zijn_echte_fouten(self):
+        for fout in ("mismatch", "timeout"):
+            audit = json.loads(json.dumps(DIAG["hardware_test_audit"]))
+            audit["stappen"][0]["code"] = fout
+            result, _ = self.run_analysis(audit_text(audit))
+            self.assertIn("HW_TEST_ONVOLLEDIG", result["labels"], fout)
+        result, _ = self.run_analysis(
+            "1B. HARDWARE-TEST AUDIT\nerror_code=7\n")
+        self.assertIn("HW_TEST_ONVOLLEDIG", result["labels"])
+        result, _ = self.run_analysis(
+            "1B. HARDWARE-TEST AUDIT\nerror_code=0\n")
+        self.assertNotIn("HW_TEST_ONVOLLEDIG", result["labels"])
+
+    def test_nachtelijke_backup_timeout_is_onschuldig(self):
+        log = "\n".join([
+            "=== 4. LAATSTE LOGREGELS ===",
+            "2026-12-23 04:00:01 ERROR TimeoutError: call timed out",
+            "2026-12-23 04:00:05 WARNING websocket: Connection timed out",
+            "Gezondheid: pauze=False | mismatch=False",
+        ])
+        result, summary = self.run_analysis(log + "\n" + full_report(DIAG))
+        self.assertIn("HA_TIMEOUT_TRANSIENT", result["labels"])
+        self.assertIn("automatisch", summary)
+
+    def test_timeout_met_mismatch_is_niet_onschuldig(self):
+        log = "\n".join([
+            "=== 4. LAATSTE LOGREGELS ===",
+            "2026-12-23 04:00:01 ERROR TimeoutError: call timed out",
+            "Gezondheid: pauze=False | mismatch=True",
+        ])
+        result, _ = self.run_analysis(log + "\n" + full_report(DIAG))
+        self.assertNotIn("HA_TIMEOUT_TRANSIENT", result["labels"])
+
+    def test_temp_fahrenheit_wordt_eenmalig_omgerekend(self):
+        blocks = analyze_diag.collect_status_blocks(
+            None, "Batterij-temp : 77.0 °F | temp-bron: °f")
+        self.assertEqual(blocks["temp"]["waarde_c"], 25.0)
+        self.assertTrue(blocks["temp"]["omgerekend"])
+
+    def test_temp_eenheid_bron_fahrenheit_niet_dubbel(self):
+        blocks = analyze_diag.collect_status_blocks(
+            {"battery_temp_c": 25.0, "temp_eenheid_bron": "°f"}, "")
+        self.assertEqual(blocks["temp"]["waarde_c"], 25.0)
+        self.assertFalse(blocks["temp"]["omgerekend"])
+        self.assertEqual(blocks["temp"]["bron"], "°f")
+
+    def test_founder_0000_en_zonder_streepje(self):
+        result, _ = self.run_analysis(full_report(DIAG) + "\nFOUNDER-0000")
+        self.assertIn("FOUNDER_OPRICHTER", result["labels"])
+        result, _ = self.run_analysis(full_report(DIAG) + "\nFOUNDER0010")
+        self.assertIn("FOUNDER_TESTER", result["labels"])
+        result, _ = self.run_analysis(full_report(DIAG) + "\nFOUNDER0011")
+        self.assertNotIn("FOUNDER_TESTER", result["labels"])
+        self.assertNotIn("FOUNDER_OPRICHTER", result["labels"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

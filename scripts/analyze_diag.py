@@ -70,9 +70,19 @@ TOTAL_KEYS = (
     "netto_w", "huisverbruik_w",
 )
 BAD_HW_CODES = {
-    "geblokkeerd_geen_kanaal", "geen_kanaal", "timeout", "omgekeerd_teken",
-    "mislukt", "fout", "geblokkeerd", "niet_geslaagd",
+    "geblokkeerd_geen_kanaal", "geen_kanaal", "timeout", "mismatch",
+    "omgekeerd_teken", "mislukt", "fout", "geblokkeerd", "niet_geslaagd",
 }
+# Een SoC-blokkade is een veilige voorzorgsblokkade, geen hardwarefout.
+SAFE_HW_CODES = {"geblokkeerd_soc"}
+NIGHT_TIMEOUT_RE = re.compile(
+    r"TimeoutError|asyncio[^\n]{0,40}timeout|websocket[^\n]{0,40}timed\s*out|"
+    r"connection\s+timed\s*out",
+    re.I,
+)
+NIGHT_CONTEXT_RE = re.compile(
+    r"\b0?[34]:\d{2}\b|backup|recorder|nachteilijk|nacht|onderhoud", re.I
+)
 
 
 # ---------- invoer ----------
@@ -316,6 +326,8 @@ def _empty_hardware():
         "invert_battery_sign": False,
         "invert_grid_sign": False,
         "blocked_no_channel": False,
+        "blocked_soc": False,
+        "error_code": None,
         "codes": [],
         "p1_accu_consistent": None,
         "ramp_w_per_s": None,
@@ -387,6 +399,14 @@ def _merge_hw_json(info, obj):
             "geblokkeerd_geen_kanaal" in value.lower() or "geen_kanaal" in value.lower()
         ):
             info["blocked_no_channel"] = True
+        if key_low in ("blocked_soc", "geblokkeerd_soc") and bool_value(value):
+            info["blocked_soc"] = True
+        if isinstance(value, str) and re.search(r"geblokkeerd[_\s-]?soc", value, re.I):
+            info["blocked_soc"] = True
+        if key_low in ("error_code", "foutcode", "err_code", "errorcode"):
+            number = parse_number(value)
+            if number is not None:
+                info["error_code"] = number
 
 
 def _text_float(section, pattern):
@@ -425,6 +445,13 @@ def _merge_hw_text(info, section):
 
     if "geblokkeerd_geen_kanaal" in low or re.search(r"geen[_\s-]?kanaal|no[_\s-]?channel", low):
         info["blocked_no_channel"] = True
+    if re.search(r"geblokkeerd[_\s-]?soc", low):
+        info["blocked_soc"] = True
+    if re.search(r"\bmismatch\b\s*[:=]\s*(true|ja|yes|1)\b", section, re.I):
+        _add_code(info, "mismatch")
+    for match in re.finditer(
+            r"error[_\s-]?code\s*[:=]\s*(-?\d+(?:[.,]\d+)?)", section, re.I):
+        info["error_code"] = parse_number(match.group(1))
 
     for match in re.finditer(r"code\s*[:=]\s*([a-zA-Z0-9_]+)", section):
         _add_code(info, match.group(1))
@@ -492,34 +519,270 @@ def collect_hardware(data, issue_text):
     return info
 
 
+def hardware_soc_blocked(info):
+    """True bij een veilige SoC-voorzorgsblokkade (geen hardwarefout)."""
+    return bool(info and info.get("present") and info.get("blocked_soc"))
+
+
 def hardware_incomplete(info):
     if not info or not info.get("present"):
         return False
+    echte_fout = False
     if info.get("blocked_no_channel"):
-        return True
+        echte_fout = True
     if info.get("latency_max_s") is not None and info["latency_max_s"] > 30:
-        return True
+        echte_fout = True
     if info.get("invert_battery_sign") or info.get("invert_grid_sign"):
-        return True
-    if any(code in BAD_HW_CODES for code in info.get("codes") or []):
-        return True
-    if str(info.get("status") or "").lower() in ("mislukt", "fout", "onvolledig", "geblokkeerd"):
-        return True
+        echte_fout = True
+    if info.get("error_code") is not None and info["error_code"] != 0:
+        echte_fout = True
+    if any(code in BAD_HW_CODES and code not in SAFE_HW_CODES
+           for code in info.get("codes") or []):
+        echte_fout = True
+    status = str(info.get("status") or "").lower()
+    if status in ("mislukt", "fout", "onvolledig"):
+        echte_fout = True
+    if status == "geblokkeerd" and not info.get("blocked_soc"):
+        echte_fout = True
     if (info.get("duur_s") is not None and info.get("min_duur_s") is not None
             and info["duur_s"] + 0.5 < info["min_duur_s"]):
-        return True
-    return False
+        echte_fout = True
+    if info.get("blocked_soc") and not echte_fout:
+        return False
+    return echte_fout
 
 
 # ---------- triage ----------
 
 def founder_id(text):
+    """Founder-/tester-ID: FOUNDER-0000 (oprichter) t/m FOUNDER-0010."""
     match = re.search(r"\bFOUNDER[\s_-]?0*(\d{1,4})\b", text or "", re.I)
     if match:
         number = int(match.group(1))
-        if 1 <= number <= 10:
+        if 0 <= number <= 10:
             return "FOUNDER-%04d" % number
     return None
+
+
+def _parse_scalar(raw):
+    """Kleine tekstwaarde -> bool/getal/tekst (voor niet-JSON statusregels)."""
+    text = str(raw).strip().strip("\"'")
+    low = text.lower()
+    if low in ("true", "ja", "yes", "aan", "actief", "active"):
+        return True
+    if low in ("false", "nee", "no", "uit", "inactief", "inactive"):
+        return False
+    if low in ("none", "null", "nan", "-", ""):
+        return None
+    number = parse_number(text)
+    return number if number is not None else text
+
+
+def _text_json_after_label(text, labels):
+    """JSON-object (of key=value-regel) na een label als 'Pendel-wacht :'."""
+    if isinstance(labels, str):
+        labels = [labels]
+    for label in labels:
+        match = re.search(
+            r"(?im)^\s*%s\s*[:=]\s*(.+?)\s*$" % re.escape(label), text or "")
+        if not match:
+            continue
+        raw = match.group(1).strip()
+        parsed = try_json(raw)
+        if isinstance(parsed, dict):
+            return parsed
+        obj = {}
+        for key, value in re.findall(
+                r"([A-Za-z_][\w-]*)\s*[:=]\s*"
+                r"(\"[^\"]*\"|'[^']*'|[-+]?\d+(?:[.,]\d+)?|true|false|none|null)",
+                raw, re.I):
+            obj[key] = _parse_scalar(value)
+        if obj:
+            return obj
+    return None
+
+
+def _merge_block(base, extra):
+    merged = dict(base) if isinstance(base, dict) else {}
+    if isinstance(extra, dict):
+        for key, value in extra.items():
+            if value is not None or key not in merged:
+                merged[key] = value
+    return merged or None
+
+
+def _normalize_temp_source(source):
+    text = str(source or "").strip().lower().replace("º", "°")
+    if "f" in text or "fahrenheit" in text:
+        return "°f"
+    if "c" in text or "celsius" in text or "celcius" in text:
+        return "°c"
+    return None
+
+
+def _text_flag(text, names):
+    for name in names:
+        match = re.search(
+            r"\b%s\b\s*[:=]\s*[\"']?(true|false)\b" % name, text or "", re.I)
+        if match:
+            return match.group(1).lower() == "true"
+    return None
+
+
+def night_timeout_transient(data, issue_text):
+    """Eenmalige TimeoutError/websocket-timeout rond 04:00 (HA-backup/recorder).
+
+    Alleen onschuldig als gezondheid niet gepauzeerd is en er geen mismatch is.
+    """
+    text = issue_text or ""
+    matches = list(NIGHT_TIMEOUT_RE.finditer(text))
+    if not matches or len(matches) > 2:
+        return False
+    pauze = bool_value(find_key(data, ["gezondheid_pauze", "pauze", "pause", "paused"])) \
+        if data is not None else None
+    if pauze is None:
+        pauze = _text_flag(text, [r"gezondheid[_\s-]?pauze", "pauze", "pause", "paused"])
+    mismatch = bool_value(find_key(data, ["mismatch", "ct_mismatch", "dispatch_mismatch"])) \
+        if data is not None else None
+    if mismatch is None:
+        mismatch = _text_flag(text, ["mismatch", r"ct[_\s-]?mismatch"])
+    if pauze is True or mismatch is True:
+        return False
+    for match in matches:
+        context = text[max(0, match.start() - 250):match.end() + 250]
+        if NIGHT_CONTEXT_RE.search(context):
+            return True
+    return False
+
+
+def collect_status_blocks(data, issue_text=""):
+    """Alle v0.9.204-statusblokken uit 2B/JSON, met tekstfallback."""
+    blocks = {
+        "pendel": None, "twin": None, "eta": None, "bms_guard": None,
+        "temp": None, "netlimiet": None, "besparing_counterfactual_eur": None,
+    }
+    if data is not None:
+        for name, keys, kenmerken in (
+            ("pendel", ["pendel", "pendel_wacht", "pendelwacht", "pendel_status"],
+             ("gedetecteerd", "vergrendeld", "aantal", "drempel")),
+            ("twin", ["twin_stagnatie", "twin_wacht", "twinwacht", "twin_status"],
+             ("pct", "uren", "vergrendeld", "venster_uren")),
+            ("eta", ["eta_wacht", "etawacht"],
+             ("laatste_eta", "span_uren", "vergrendeld", "metingen")),
+            ("bms_guard", ["bms_guard", "bmsguard"],
+             ("actief", "bms_limiet_w", "gevraagd_w", "reden")),
+        ):
+            value = find_key(data, keys)
+            if isinstance(value, dict) and any(k in value for k in kenmerken):
+                blocks[name] = dict(value)
+        blocks["besparing_counterfactual_eur"] = parse_number(
+            find_key(data, ["besparing_counterfactual_eur", "counterfactual_eur"]))
+
+    for name, labels in (
+        ("pendel", ["Pendel-wacht", "Pendelwacht"]),
+        ("twin", ["Twin-wacht", "Twinwacht"]),
+        ("eta", ["Eta-wacht", "Etawacht"]),
+        ("bms_guard", ["bms_guard", "BMS-guard", "BMS guard"]),
+    ):
+        blocks[name] = _merge_block(
+            blocks[name], _text_json_after_label(issue_text, labels))
+
+    # Temperatuur + eenheid: °F nooit dubbel omrekenen als de waarde al °C is.
+    raw_temp = None
+    source = None
+    if data is not None:
+        raw_temp = find_key(
+            data, ["battery_temp_c", "battery_temp", "batterij_temp", "accu_temp", "temp"])
+        source = find_key(
+            data, ["temp_eenheid_bron", "temp_unit_source", "temperature_unit_source"])
+    if source is None:
+        match = re.search(
+            r"temp[_\s-]?(?:eenheid|unit)[_\s-]?(?:bron|source)\s*[:=]\s*[\"']?([^\s|,;]+)",
+            issue_text or "", re.I)
+        if match:
+            source = match.group(1)
+    if source is None:
+        match = re.search(r"temp[_\s-]?bron\s*[:=]\s*[\"']?([^\s|,;]+)",
+                          issue_text or "", re.I)
+        if match:
+            source = match.group(1)
+    if raw_temp is None:
+        match = re.search(
+            r"batterij[-\s_]?temp\s*[:=]\s*(-?[\d.,]+)\s*(°?\s*[CF])?",
+            issue_text or "", re.I)
+        if match:
+            raw_temp = match.group(1) + (" " + match.group(2) if match.group(2) else "")
+    temp_number = parse_number(raw_temp)
+    bron = _normalize_temp_source(source)
+    if bron is None and isinstance(raw_temp, str):
+        bron = _normalize_temp_source(raw_temp)
+    expliciet_f = bool(
+        isinstance(raw_temp, str) and re.search(r"°?\s*f\b|fahrenheit", raw_temp, re.I))
+    if data is not None and find_key(data, ["battery_temp_f"]) is not None:
+        expliciet_f = True
+    if temp_number is not None:
+        converted = (bron == "°f" and expliciet_f)
+        waarde_c = ((temp_number - 32.0) * 5.0 / 9.0) if converted else temp_number
+        blocks["temp"] = {
+            "waarde": temp_number, "bron": bron,
+            "waarde_c": round(waarde_c, 2), "omgerekend": converted,
+        }
+
+    # Netlimiet: per fase en totaal, inclusief 3-fase-detectie.
+    per_fase = totaal = fasen = None
+    if data is not None:
+        per_fase = parse_number(find_key(
+            data, ["netlimiet_per_fase_w", "netlimiet_fase_w", "per_fase_w",
+                   "max_per_fase_w"]))
+        totaal = parse_number(find_key(
+            data, ["netlimiet_totaal_w", "netlimiet_w", "max_net_w"]))
+        fasen = parse_number(find_key(
+            data, ["aantal_fasen", "fasen", "fase_aantal"]))
+        drie = find_key(data, ["is_drie_fase", "drie_fase", "drie_fase_aansluiting"])
+        if fasen is None and drie is not None:
+            fasen = 3 if bool_value(drie) else 1
+    text = issue_text or ""
+    match = re.search(r"\bfase\s*=\s*(-?\d+(?:[.,]\d+)?)\s*W", text, re.I)
+    if match and per_fase is None:
+        per_fase = parse_number(match.group(1))
+    match = re.search(r"\btotaal\s*=\s*(-?\d+(?:[.,]\d+)?)\s*W", text, re.I)
+    if match and totaal is None:
+        totaal = parse_number(match.group(1))
+    if fasen is None:
+        match = re.search(r"\b([13])\s*-\s*fase\b", text, re.I)
+        if match:
+            fasen = int(match.group(1))
+    if fasen is None and per_fase and totaal:
+        fasen = 3 if totaal / per_fase > 2.5 else 1
+    if per_fase is not None or totaal is not None or fasen is not None:
+        consistent = None
+        if per_fase is not None and totaal is not None and fasen:
+            consistent = abs(per_fase * fasen - totaal) <= max(150.0, 0.1 * abs(totaal))
+        blocks["netlimiet"] = {
+            "per_fase_w": per_fase, "totaal_w": totaal,
+            "fasen": int(fasen) if fasen else None, "consistent": consistent,
+        }
+
+    if blocks["besparing_counterfactual_eur"] is None:
+        match = re.search(
+            r"besparing[_\s-]?counterfactual[_\s-]?eur\s*[:=]\s*(-?\d+(?:[.,]\d+)?)",
+            text, re.I)
+        if match:
+            blocks["besparing_counterfactual_eur"] = parse_number(match.group(1))
+    return blocks
+
+
+def pendel_detected(blocks, issue_text=""):
+    pendel = blocks.get("pendel") or {}
+    aantal = parse_number(pendel.get("gedetecteerd"))
+    if aantal is not None and aantal > 0:
+        return True
+    return bool(re.search(r"PENDEL\s+gedetecteerd", issue_text or "", re.I))
+
+
+def block_locked(blocks, name):
+    block = blocks.get(name) or {}
+    return bool_value(block.get("vergrendeld")) is True
 
 
 UNAVAILABLE_RE = re.compile(r"unavailable|niet beschikbaar|onbeschikbaar", re.I)
@@ -704,12 +967,14 @@ def shadow_mode_active(data, text):
     return False
 
 
-def compute_labels(data, valid, issue_text="", hardware=None):
+def compute_labels(data, valid, issue_text="", hardware=None, blocks=None):
     """Automatische GitHub-labels op basis van de bevindingen."""
     labels = ["rapport-compleet" if valid else "rapport-incompleet"]
 
     founder = founder_id(issue_text)
-    if founder and "FOUNDER_TESTER" not in labels:
+    if founder == "FOUNDER-0000":
+        labels.append("FOUNDER_OPRICHTER")
+    elif founder:
         labels.append("FOUNDER_TESTER")
 
     if unavailable_sensors(data, issue_text):
@@ -722,8 +987,25 @@ def compute_labels(data, valid, issue_text="", hardware=None):
     warn_text = "\n".join(warning_items(data)).lower() if data is not None else ""
     both = flat + "\n" + warn_text + "\n" + (issue_text or "").lower()
 
+    blocks = blocks or collect_status_blocks(data, issue_text)
+
     if hardware_incomplete(hardware):
         labels.append("HW_TEST_ONVOLLEDIG")
+    elif hardware_soc_blocked(hardware):
+        labels.append("HW_TEST_SOC_OVERGESLAGEN")
+
+    if pendel_detected(blocks, issue_text):
+        labels.append("PENDEL_WACHT_INGEGREPEN")
+    if block_locked(blocks, "twin"):
+        labels.append("TWIN_WACHT_VERGRENDELD")
+    if block_locked(blocks, "eta"):
+        labels.append("ETA_WACHT_VERGRENDELD")
+    if bool_value((blocks.get("bms_guard") or {}).get("actief")) is True:
+        labels.append("BMS_GUARD_ACTIEF")
+    if (blocks.get("netlimiet") or {}).get("consistent") is False:
+        labels.append("NETLIMIET_INCONSISTENT")
+    if night_timeout_transient(data, issue_text):
+        labels.append("HA_TIMEOUT_TRANSIENT")
 
     if dispatch_sign_mismatch(data, issue_text):
         labels.append("DISPATCH_SIGN_MISMATCH")
@@ -789,6 +1071,30 @@ LABEL_MEANINGS = {
     "SHADOW_MODE_ACTIEF":
         "ARVIS zit in de 7-daagse inleerfase (shadow mode) en stuurt nog niet. "
         "Dat is normaal: ARVIS leert eerst uw huis en accu kennen.",
+    "HW_TEST_SOC_OVERGESLAGEN":
+        "Hardware-test veilig overgeslagen omdat de accu-SoC te laag was voor een "
+        "ontlaadpuls; wacht tot de accu boven ~30% is geladen en draai de test opnieuw. "
+        "Dit is een veilige voorzorgsblokkade, geen hardwarefout.",
+    "PENDEL_WACHT_INGEGREPEN":
+        "Zelf-genezende PendelWacht greep veilig in na >10 mode-wissels/uur "
+        "(bijv. micro-pieken in zero_export) en zette de omvormer in standby.",
+    "TWIN_WACHT_VERGRENDELD":
+        "Twin-wacht is vergrendeld: de leervoortgang bleef over een volledig venster "
+        "onder de drempel. De twin is veilig gereset; controleer de leeruren en het percentage.",
+    "ETA_WACHT_VERGRENDELD":
+        "Eta-wacht is vergrendeld: de accu-eta bleef over een volledig venster vrijwel "
+        "constant. ARVIS heeft veilig één kalibratiecyclus geforceerd.",
+    "BMS_GUARD_ACTIEF":
+        "De BMS-guard begrenst het gevraagde vermogen tot de actuele BMS-limiet. "
+        "Dit is accubescherming, geen fout.",
+    "NETLIMIET_INCONSISTENT":
+        "De per-fase netlimiet maal het aantal fasen wijkt af van de totale netlimiet. "
+        "Controleer de netaansluiting (bijv. 3x25A = 17.250 W, 5.750 W per fase).",
+    "HA_TIMEOUT_TRANSIENT":
+        "Eenmalige TimeoutError/websocket-timeout rond 04:00 tijdens een HA-backup of "
+        "recorder-onderhoud. Home Assistant herstelde dit automatisch; geen ARVIS-storing.",
+    "FOUNDER_OPRICHTER":
+        "ARVIS-oprichter (FOUNDER-0000) — prioriteit voor Brightlands-validatie.",
     "FOUNDER_TESTER":
         "Tweakers Founding Tester — prioriteit voor Brightlands-validatie.",
     "ct-waarschuwing":
@@ -843,6 +1149,7 @@ def hardware_rows(hardware):
         ("Hardware-test teken batterij", _yes_no(hardware.get("invert_battery_sign"), "omgekeerd", "normaal")),
         ("Hardware-test teken net/P1", _yes_no(hardware.get("invert_grid_sign"), "omgekeerd", "normaal")),
         ("Hardware-test P1/accu consistent", _yes_no(hardware.get("p1_accu_consistent"), "ja", "nee")),
+        ("Hardware-test error_code", hardware.get("error_code")),
         ("Hardware-test faalreden", hardware.get("faalreden")),
         ("Hardware-test samenvatting", hardware.get("klant_samenvatting")),
     ]
@@ -890,7 +1197,104 @@ def format_warnings(data):
     return compact(warnings)
 
 
-def build_summary(data, labels, source, hardware=None, founder=None, issue_text=""):
+def _status_text(value):
+    if value is None or value == "":
+        return "—"
+    if isinstance(value, bool):
+        return "ja" if value else "nee"
+    return compact(value, 120)
+
+
+def status_rows(blocks, founder=None):
+    """Leesbare regels voor de v0.9.204-statusblokken."""
+    blocks = blocks or {}
+    rows = []
+
+    pendel = blocks.get("pendel") or {}
+    if pendel:
+        rows.append((
+            "Pendel-wacht",
+            "gedetecteerd=%s · vergrendeld=%s · aantal=%s · modus=%s" % (
+                _status_text(pendel.get("gedetecteerd")),
+                _status_text(pendel.get("vergrendeld")),
+                _status_text(pendel.get("aantal")),
+                _status_text(pendel.get("laatste_modus"))),
+        ))
+    twin = blocks.get("twin") or {}
+    if twin:
+        rows.append((
+            "Twin-wacht",
+            "pct=%s · uren=%s · vergrendeld=%s" % (
+                _status_text(twin.get("pct")), _status_text(twin.get("uren")),
+                _status_text(twin.get("vergrendeld"))),
+        ))
+    eta = blocks.get("eta") or {}
+    if eta:
+        rows.append((
+            "Eta-wacht",
+            "laatste_eta=%s · span_uren=%s · vergrendeld=%s" % (
+                _status_text(eta.get("laatste_eta")), _status_text(eta.get("span_uren")),
+                _status_text(eta.get("vergrendeld"))),
+        ))
+    guard = blocks.get("bms_guard") or {}
+    if guard:
+        rows.append((
+            "BMS-guard",
+            "actief=%s · limiet=%s W · gevraagd=%s W · reden=%s" % (
+                _status_text(guard.get("actief")), _status_text(guard.get("bms_limiet_w")),
+                _status_text(guard.get("gevraagd_w")), _status_text(guard.get("reden"))),
+        ))
+    temp = blocks.get("temp") or {}
+    if temp:
+        suffix = ""
+        if temp.get("bron") == "°f":
+            suffix = (" (omgerekend uit °F)" if temp.get("omgerekend")
+                      else " (bron °F, al genormaliseerd)")
+        rows.append(("Batterij-temp", "%s °C%s" % (_status_text(temp.get("waarde_c")), suffix)))
+    net = blocks.get("netlimiet") or {}
+    if net:
+        fase_tekst = ("%s-fase" % net.get("fasen")) if net.get("fasen") else "fase onbekend"
+        rows.append((
+            "Netlimiet",
+            "%s · fase=%s W · totaal=%s W%s" % (
+                fase_tekst, _status_text(net.get("per_fase_w")),
+                _status_text(net.get("totaal_w")),
+                " · INCONSISTENT" if net.get("consistent") is False else ""),
+        ))
+    besparing = blocks.get("besparing_counterfactual_eur")
+    if besparing is not None:
+        rows.append(("Besparing (counterfactual)", "EUR %.2f" % besparing))
+    if founder:
+        rows.append(("Founder-ID", founder))
+    return rows
+
+
+def triage_notes(labels, hardware=None, blocks=None, issue_text=""):
+    """Korte, expliciete uitleg naast de labels (voor tester en oprichter)."""
+    blocks = blocks or {}
+    notes = []
+    if "PENDEL_WACHT_INGEGREPEN" in labels:
+        notes.append(
+            "**Pendel-wacht:** Zelf-genezende PendelWacht greep veilig in na "
+            ">10 mode-wissels/uur (bijv. micro-pieken in zero_export) en zette de "
+            "omvormer in standby.")
+    if "HW_TEST_SOC_OVERGESLAGEN" in labels:
+        notes.append(
+            "**Hardware-test (1B):** veilig overgeslagen omdat de accu-SoC te laag was "
+            "voor een ontlaadpuls (`geblokkeerd_soc`). Dit is geen hardwarefout: wacht tot "
+            "de accu boven ~30% is geladen en draai de test opnieuw.")
+    if "HA_TIMEOUT_TRANSIENT" in labels:
+        notes.append(
+            "**Nachtelijke HA-timeout:** eenmalige `TimeoutError`/"
+            "`websocket: Connection timed out` rond 04:00 tijdens een HA-backup of "
+            "recorder-onderhoud, terwijl `gezondheid_pauze=False` en `mismatch=False` "
+            "zijn. Home Assistant herstelde dit automatisch; geen kritieke storing.")
+    return notes
+
+
+def build_summary(data, labels, source, hardware=None, founder=None, issue_text="",
+                 blocks=None):
+    blocks = blocks or collect_status_blocks(data or {}, issue_text)
     source_text = {
         "diagnose": "volledig diagnoserapport (ARVIS_DIAG_B64)",
         "hardware": "hardware-testrapport (1B. HARDWARE-TEST AUDIT)",
@@ -907,11 +1311,16 @@ def build_summary(data, labels, source, hardware=None, founder=None, issue_text=
         "",
     ]
     if founder:
-        lines += ["> **Founding Tester %s** — prioriteit voor Brightlands-validatie." % founder, ""]
+        rol = "Oprichter" if founder == "FOUNDER-0000" else "Founding Tester"
+        lines += ["> **%s %s** — prioriteit voor Brightlands-validatie." % (rol, founder), ""]
 
     meanings = _label_meanings(labels)
     if meanings:
         lines += ["## Triage-bevindingen", ""] + meanings + [""]
+
+    notes = triage_notes(labels, hardware, blocks, issue_text)
+    if notes:
+        lines += ["## Toelichting per bevinding", ""] + notes + [""]
 
     notice = unavailable_notice(data, issue_text)
     if notice:
@@ -929,6 +1338,12 @@ def build_summary(data, labels, source, hardware=None, founder=None, issue_text=
     if hw_rows:
         lines += ["## Hardware-test (1B)", "", "| Onderdeel | Waarde |", "|---|---|"]
         for label, value in hw_rows:
+            lines.append("| %s | %s |" % (label, compact(value)))
+
+    extra_rows = status_rows(blocks, founder)
+    if extra_rows:
+        lines += ["", "## Status- en bewakingsblokken", "", "| Onderdeel | Waarde |", "|---|---|"]
+        for label, value in extra_rows:
             lines.append("| %s | %s |" % (label, compact(value)))
 
     lines += ["", "## Laatste waarschuwingen", "", format_warnings(data or {}),
@@ -1037,10 +1452,11 @@ def main(argv):
             source = "json"
         hardware = collect_hardware(data, issue_text)
 
-    labels = compute_labels(data, True, issue_text, hardware)
+    blocks = collect_status_blocks(data, issue_text)
+    labels = compute_labels(data, True, issue_text, hardware, blocks)
     findings = [label for label in labels
                 if label not in ("rapport-compleet", "rapport-incompleet")]
-    summary = build_summary(data, labels, source, hardware, founder, issue_text)
+    summary = build_summary(data, labels, source, hardware, founder, issue_text, blocks)
     return write_output(summary, True, labels, source=source, findings=findings)
 
 

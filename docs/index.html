@@ -762,6 +762,53 @@ de werking.
           ". Draai de test opnieuw en voeg het volledige rapport bij." });
     }
 
+    // e2) SoC-blokkade is een veilige voorzorgsblokkade, geen hardwarefout.
+    if (hwSocBlocked(currentHardware) && !hwIncomplete(currentHardware)) {
+      badges.push({ level: "info", label: "HW_TEST_SOC_OVERGESLAGEN",
+        title: "Hardware-test veilig overgeslagen (accu-SoC te laag)",
+        text: "De test is niet uitgevoerd omdat de accu-SoC te laag was voor een ontlaadpuls (<code>geblokkeerd_soc</code>). Dit is geen hardwarefout: wacht tot de accu boven ~30% is geladen en draai de test opnieuw." });
+    }
+
+    // e3) v0.9.204: zelf-genezende wachten, BMS-guard en netlimiet.
+    var blocks = collectStatusBlocks(data);
+    if (pendelDetected(blocks, reportText)) {
+      badges.push({ level: "info", label: "PENDEL_WACHT_INGEGREPEN",
+        title: "Pendel-wacht heeft veilig ingegrepen",
+        text: "Zelf-genezende PendelWacht greep veilig in na &gt;10 mode-wissels/uur (bijv. micro-pieken in zero_export) en zette de omvormer in standby." });
+    }
+    if (blocks.twin) {
+      badges.push({ level: blockLocked(blocks, "twin") ? "warn" : "info", label: "TWIN_WACHT",
+        title: "Twin-wacht" + (blockLocked(blocks, "twin") ? " (vergrendeld)" : ""),
+        text: "pct=" + escapeHtml(fmt(blocks.twin.pct)) + " · uren=" +
+          escapeHtml(fmt(blocks.twin.uren)) + " · vergrendeld=" +
+          escapeHtml(fmt(blocks.twin.vergrendeld)) + ". De twin bewaakt stilstand in de leervoortgang." });
+    }
+    if (blocks.eta) {
+      badges.push({ level: blockLocked(blocks, "eta") ? "warn" : "info", label: "ETA_WACHT",
+        title: "Eta-wacht" + (blockLocked(blocks, "eta") ? " (vergrendeld)" : ""),
+        text: "laatste_eta=" + escapeHtml(fmt(blocks.eta.laatste_eta)) + " · span_uren=" +
+          escapeHtml(fmt(blocks.eta.span_uren)) + " · vergrendeld=" +
+          escapeHtml(fmt(blocks.eta.vergrendeld)) + ". De eta-wacht bewaakt een stilstaand accurendement." });
+    }
+    if (blocks.bmsGuard && toBool(blocks.bmsGuard.actief) === true) {
+      badges.push({ level: "info", label: "BMS_GUARD_ACTIEF",
+        title: "BMS-guard begrenst het vermogen",
+        text: "De BMS-guard begrenst het gevraagde vermogen tot de actuele BMS-limiet (" +
+          escapeHtml(fmt(blocks.bmsGuard.bms_limiet_w)) + " W). Dit is accubescherming, geen fout." });
+    }
+    if (blocks.netlimiet && blocks.netlimiet.consistent === false) {
+      badges.push({ level: "warn", label: "NETLIMIET_INCONSISTENT",
+        title: "Per-fase netlimiet wijkt af van het totaal",
+        text: "fase=" + escapeHtml(fmt(blocks.netlimiet.perFaseW)) + " W × " +
+          escapeHtml(fmt(blocks.netlimiet.fasen)) + " fase(n) ≠ totaal=" +
+          escapeHtml(fmt(blocks.netlimiet.totaalW)) + " W. Controleer de netaansluiting." });
+    }
+    if (nightTimeoutTransient(data, reportText)) {
+      badges.push({ level: "info", label: "HA_TIMEOUT_TRANSIENT",
+        title: "Tijdelijke HA-timeout (automatisch hersteld)",
+        text: "Eenmalige <code>TimeoutError</code>/<code>websocket: Connection timed out</code> rond 04:00 tijdens een HA-backup of recorder-onderhoud, terwijl <code>gezondheid_pauze=False</code> en <code>mismatch=False</code> zijn. Home Assistant herstelde dit automatisch; geen kritieke storing." });
+    }
+
     // f) Dispatch-tekenmismatch
     if (signMismatch(data, reportText)) {
       badges.push({ level: "bad", label: "DISPATCH_SIGN_MISMATCH",
@@ -794,8 +841,8 @@ de werking.
     var founder = founderId(reportText + "\n" +
       (typeof founderInput !== "undefined" && founderInput ? founderInput.value : ""));
     if (founder) {
-      badges.push({ level: "info", label: "FOUNDER_TESTER",
-        title: "Founding Tester " + founder,
+      badges.push({ level: "info", label: founder === "FOUNDER-0000" ? "FOUNDER_OPRICHTER" : "FOUNDER_TESTER",
+        title: (founder === "FOUNDER-0000" ? "Oprichter " : "Founding Tester ") + founder,
         text: "Prioriteit voor Brightlands-validatie." });
     }
 
@@ -898,7 +945,8 @@ de werking.
       present: false, eindoordeel: null, status: null,
       duur_s: null, min_duur_s: null, max_duur_s: null,
       latency_max_s: null, invert_battery_sign: false,
-      invert_grid_sign: false, blocked_no_channel: false,
+      invert_grid_sign: false, blocked_no_channel: false, blocked_soc: false,
+      error_code: null,
       codes: [], p1_accu_consistent: null, ramp_w_per_s: null,
       faalreden: null, klant_samenvatting: null
     };
@@ -953,6 +1001,16 @@ de werking.
       if (typeof v === "string" && /geblokkeerd_geen_kanaal|geen_kanaal/i.test(v)) {
         hw.blocked_no_channel = true;
       }
+      if ((kl === "blocked_soc" || kl === "geblokkeerd_soc") && toBool(v) === true) {
+        hw.blocked_soc = true;
+      }
+      if (typeof v === "string" && /geblokkeerd[_\s-]?soc/i.test(v)) {
+        hw.blocked_soc = true;
+      }
+      if (["error_code", "foutcode", "err_code", "errorcode"].indexOf(kl) >= 0) {
+        var ec = firstNumber(v);
+        if (ec !== null) hw.error_code = ec;
+      }
     });
     return hw;
   }
@@ -979,6 +1037,17 @@ de werking.
     }
     if (/geblokkeerd[_\s-]?geen[_\s-]?kanaal|geen[_\s-]?kanaal|no[_\s-]?channel/i.test(s)) {
       hw.blocked_no_channel = true;
+    }
+    if (/geblokkeerd[_\s-]?soc/i.test(s)) {
+      hw.blocked_soc = true;
+    }
+    if (/\bmismatch\b\s*[:=]\s*(true|ja|yes|1)\b/i.test(s)) {
+      if (hw.codes.indexOf("mismatch") < 0) hw.codes.push("mismatch");
+    }
+    var ecRe = /error[_\s-]?code\s*[:=]\s*(-?\d+(?:[.,]\d+)?)/gi, ecm;
+    while ((ecm = ecRe.exec(s)) !== null) {
+      var ecNum = parseFloat(ecm[1].replace(",", "."));
+      if (!isNaN(ecNum)) hw.error_code = ecNum;
     }
     var codeRe = /\bcode\s*[:=]\s*([a-z0-9_]+)/gi, cm;
     while ((cm = codeRe.exec(s)) !== null) {
@@ -1036,15 +1105,25 @@ de werking.
 
   function hwIncomplete(hw) {
     if (!hw || !hw.present) return false;
-    if (hw.blocked_no_channel) return true;
-    if (hw.latency_max_s !== null && hw.latency_max_s > 30) return true;
-    if (hw.invert_battery_sign || hw.invert_grid_sign) return true;
-    var bad = ["geblokkeerd_geen_kanaal", "geen_kanaal", "timeout", "omgekeerd_teken",
-      "mislukt", "fout", "geblokkeerd", "niet_geslaagd"];
-    if (hw.codes.some(function (c) { return bad.indexOf(c) >= 0; })) return true;
-    if (["mislukt", "fout", "onvolledig", "geblokkeerd"].indexOf(String(hw.status || "").toLowerCase()) >= 0) return true;
-    if (hw.duur_s !== null && hw.min_duur_s !== null && hw.duur_s + 0.5 < hw.min_duur_s) return true;
-    return false;
+    var echteFout = false;
+    if (hw.blocked_no_channel) echteFout = true;
+    if (hw.latency_max_s !== null && hw.latency_max_s > 30) echteFout = true;
+    if (hw.invert_battery_sign || hw.invert_grid_sign) echteFout = true;
+    if (hw.error_code !== null && hw.error_code !== 0) echteFout = true;
+    var safe = ["geblokkeerd_soc"];
+    var bad = ["geblokkeerd_geen_kanaal", "geen_kanaal", "timeout", "mismatch",
+      "omgekeerd_teken", "mislukt", "fout", "geblokkeerd", "niet_geslaagd"];
+    if (hw.codes.some(function (c) { return bad.indexOf(c) >= 0 && safe.indexOf(c) < 0; })) echteFout = true;
+    var status = String(hw.status || "").toLowerCase();
+    if (["mislukt", "fout", "onvolledig"].indexOf(status) >= 0) echteFout = true;
+    if (status === "geblokkeerd" && !hw.blocked_soc) echteFout = true;
+    if (hw.duur_s !== null && hw.min_duur_s !== null && hw.duur_s + 0.5 < hw.min_duur_s) echteFout = true;
+    if (hw.blocked_soc && !echteFout) return false;
+    return echteFout;
+  }
+
+  function hwSocBlocked(hw) {
+    return !!(hw && hw.present && hw.blocked_soc);
   }
 
   function hwDisplay(hw) {
@@ -1056,6 +1135,8 @@ de werking.
       invert_battery_sign: hw.invert_battery_sign,
       invert_grid_sign: hw.invert_grid_sign,
       blocked_no_channel: hw.blocked_no_channel,
+      blocked_soc: hw.blocked_soc,
+      error_code: hw.error_code,
       codes: hw.codes, p1_accu_consistent: hw.p1_accu_consistent,
       ramp_w_per_s: hw.ramp_w_per_s, faalreden: hw.faalreden,
       klant_samenvatting: hw.klant_samenvatting
@@ -1067,7 +1148,7 @@ de werking.
     var m = String(text || "").match(/\bFOUNDER[\s_-]?0*(\d{1,4})\b/i);
     if (m) {
       var n = parseInt(m[1], 10);
-      if (n >= 1 && n <= 10) return "FOUNDER-" + ("0000" + n).slice(-4);
+      if (n >= 0 && n <= 10) return "FOUNDER-" + ("0000" + n).slice(-4);
     }
     return null;
   }
@@ -1215,6 +1296,180 @@ de werking.
       "dagen_in_leerfase", "learning_days", "days_learning", "dagen_sinds_start"])) : null;
     var question = /waarom|stuurt(?:\s+\w+){0,3}\s+niet|nog niet sturen|wanneer gaat|inleer|leerfase|shadow|schaduw/i.test(String(text || ""));
     return days !== null && days < 7 && question;
+  }
+
+  // --- v0.9.204: status- en bewakingsblokken (2B + ARVIS_DIAG_B64) ---
+  function parseScalar(raw) {
+    var text = String(raw === undefined || raw === null ? "" : raw)
+      .trim().replace(/^["']|["']$/g, "");
+    var low = text.toLowerCase();
+    if (["true", "ja", "yes", "aan", "actief", "active"].indexOf(low) >= 0) return true;
+    if (["false", "nee", "no", "uit", "inactief", "inactive"].indexOf(low) >= 0) return false;
+    if (["none", "null", "nan", "-", ""].indexOf(low) >= 0) return null;
+    var n = firstNumber(text);
+    return n !== null ? n : text;
+  }
+
+  function textJsonAfterLabel(text, labels) {
+    if (typeof labels === "string") labels = [labels];
+    var source = String(text || "");
+    for (var l = 0; l < labels.length; l++) {
+      var esc = labels[l].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      var m = source.match(new RegExp("^\\s*" + esc + "\\s*[:=]\\s*(.+?)\\s*$", "im"));
+      if (!m) continue;
+      var parsed = tryJson(m[1]);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+      var obj = {}, kv = /([A-Za-z_][\w-]*)\s*[:=]\s*("[^"]*"|'[^']*'|[-+]?\d+(?:[.,]\d+)?|true|false|none|null)/gi, km;
+      while ((km = kv.exec(m[1])) !== null) obj[km[1]] = parseScalar(km[2]);
+      if (Object.keys(obj).length) return obj;
+    }
+    return null;
+  }
+
+  function mergeBlock(base, extra) {
+    var merged = {};
+    if (base && typeof base === "object") Object.keys(base).forEach(function (k) { merged[k] = base[k]; });
+    if (extra && typeof extra === "object") Object.keys(extra).forEach(function (k) {
+      if (extra[k] !== null || !(k in merged)) merged[k] = extra[k];
+    });
+    return Object.keys(merged).length ? merged : null;
+  }
+
+  function normalizeTempSource(source) {
+    var text = String(source === undefined || source === null ? "" : source)
+      .trim().toLowerCase().replace(/º/g, "°");
+    if (text.indexOf("f") >= 0 || text.indexOf("fahrenheit") >= 0) return "°f";
+    if (text.indexOf("c") >= 0 || text.indexOf("celsius") >= 0 || text.indexOf("celcius") >= 0) return "°c";
+    return null;
+  }
+
+  function textFlag(text, names) {
+    for (var i = 0; i < names.length; i++) {
+      var m = String(text || "").match(new RegExp("\\b" + names[i] + "\\b\\s*[:=]\\s*[\"']?(true|false)\\b", "i"));
+      if (m) return m[1].toLowerCase() === "true";
+    }
+    return null;
+  }
+
+  function nightTimeoutTransient(data, text) {
+    var source = String(text || "");
+    var re = /TimeoutError|asyncio[^\n]{0,40}timeout|websocket[^\n]{0,40}timed\s*out|connection\s+timed\s*out/gi;
+    var matches = source.match(re) || [];
+    if (!matches.length || matches.length > 2) return false;
+    var pauze = data ? toBool(findKey(data, ["gezondheid_pauze", "pauze", "pause", "paused"])) : null;
+    if (pauze === null) pauze = textFlag(source, ["gezondheid[_\\s-]?pauze", "pauze", "pause", "paused"]);
+    var mismatch = data ? toBool(findKey(data, ["mismatch", "ct_mismatch", "dispatch_mismatch"])) : null;
+    if (mismatch === null) mismatch = textFlag(source, ["mismatch", "ct[_\\s-]?mismatch"]);
+    if (pauze === true || mismatch === true) return false;
+    var contextRe = /(^|\D)0?[34]:\d{2}|backup|recorder|nachteilijk|nacht|onderhoud/i;
+    var m;
+    while ((m = re.exec(source)) !== null) {
+      var context = source.slice(Math.max(0, m.index - 250), m.index + m[0].length + 250);
+      if (contextRe.test(context)) return true;
+    }
+    return false;
+  }
+
+  function collectStatusBlocks(data) {
+    var text = reportEl && reportEl.value ? String(reportEl.value) : "";
+    var blocks = {
+      pendel: null, twin: null, eta: null, bmsGuard: null,
+      temp: null, netlimiet: null, besparingCounterfactualEur: null
+    };
+    if (data) {
+      [["pendel", ["pendel", "pendel_wacht", "pendelwacht", "pendel_status"],
+        ["gedetecteerd", "vergrendeld", "aantal", "drempel"]],
+       ["twin", ["twin_stagnatie", "twin_wacht", "twinwacht", "twin_status"],
+        ["pct", "uren", "vergrendeld", "venster_uren"]],
+       ["eta", ["eta_wacht", "etawacht"],
+        ["laatste_eta", "span_uren", "vergrendeld", "metingen"]],
+       ["bmsGuard", ["bms_guard", "bmsguard"],
+        ["actief", "bms_limiet_w", "gevraagd_w", "reden"]]].forEach(function (pair) {
+        var value = findKey(data, pair[1]);
+        if (value && typeof value === "object" && !Array.isArray(value) &&
+            pair[2].some(function (k) { return k in value; })) blocks[pair[0]] = value;
+      });
+      blocks.besparingCounterfactualEur = firstNumber(
+        findKey(data, ["besparing_counterfactual_eur", "counterfactual_eur"]));
+    }
+    [["pendel", ["Pendel-wacht", "Pendelwacht"]],
+     ["twin", ["Twin-wacht", "Twinwacht"]],
+     ["eta", ["Eta-wacht", "Etawacht"]],
+     ["bmsGuard", ["bms_guard", "BMS-guard", "BMS guard"]]].forEach(function (pair) {
+      blocks[pair[0]] = mergeBlock(blocks[pair[0]], textJsonAfterLabel(text, pair[1]));
+    });
+
+    var rawTemp = data ? findKey(data, ["battery_temp_c", "battery_temp", "batterij_temp", "accu_temp", "temp"]) : null;
+    var source = data ? findKey(data, ["temp_eenheid_bron", "temp_unit_source", "temperature_unit_source"]) : null;
+    var tm;
+    if (source === undefined || source === null) {
+      tm = text.match(/temp[_\s-]?(?:eenheid|unit)[_\s-]?(?:bron|source)\s*[:=]\s*["']?([^\s|,;]+)/i);
+      if (tm) source = tm[1];
+    }
+    if (source === undefined || source === null) {
+      tm = text.match(/temp[_\s-]?bron\s*[:=]\s*["']?([^\s|,;]+)/i);
+      if (tm) source = tm[1];
+    }
+    if (rawTemp === undefined || rawTemp === null) {
+      tm = text.match(/batterij[-\s_]?temp\s*[:=]\s*(-?[\d.,]+)\s*(°?\s*[CF])?/i);
+      if (tm) rawTemp = tm[1] + (tm[2] ? " " + tm[2] : "");
+    }
+    var tempNumber = firstNumber(rawTemp);
+    var bron = normalizeTempSource(source);
+    if (!bron && typeof rawTemp === "string") bron = normalizeTempSource(rawTemp);
+    var explicietF = typeof rawTemp === "string" && /°?\s*f\b|fahrenheit/i.test(rawTemp);
+    if (data && findKey(data, ["battery_temp_f"]) !== undefined) explicietF = true;
+    if (tempNumber !== null) {
+      var converted = bron === "°f" && explicietF;
+      var celsius = converted ? (tempNumber - 32) * 5 / 9 : tempNumber;
+      blocks.temp = {
+        waarde: tempNumber, bron: bron, waardeC: Math.round(celsius * 100) / 100,
+        omgerekend: converted
+      };
+    }
+
+    var per = null, total = null, phases = null;
+    if (data) {
+      per = firstNumber(findKey(data, ["netlimiet_per_fase_w", "netlimiet_fase_w", "per_fase_w", "max_per_fase_w"]));
+      total = firstNumber(findKey(data, ["netlimiet_totaal_w", "netlimiet_w", "max_net_w"]));
+      phases = firstNumber(findKey(data, ["aantal_fasen", "fasen", "fase_aantal"]));
+      var drie = findKey(data, ["is_drie_fase", "drie_fase", "drie_fase_aansluiting"]);
+      if (phases === null && drie !== undefined) phases = toBool(drie) ? 3 : 1;
+    }
+    var nm = text.match(/\bfase\s*=\s*(-?\d+(?:[.,]\d+)?)\s*W/i);
+    if (nm && per === null) per = firstNumber(nm[1]);
+    nm = text.match(/\btotaal\s*=\s*(-?\d+(?:[.,]\d+)?)\s*W/i);
+    if (nm && total === null) total = firstNumber(nm[1]);
+    if (phases === null) {
+      nm = text.match(/\b([13])\s*-\s*fase\b/i);
+      if (nm) phases = parseInt(nm[1], 10);
+    }
+    if (phases === null && per && total) phases = total / per > 2.5 ? 3 : 1;
+    if (per !== null || total !== null || phases !== null) {
+      var consistent = null;
+      if (per !== null && total !== null && phases) {
+        consistent = Math.abs(per * phases - total) <= Math.max(150, 0.1 * Math.abs(total));
+      }
+      blocks.netlimiet = { perFaseW: per, totaalW: total, fasen: phases, consistent: consistent };
+    }
+
+    if (blocks.besparingCounterfactualEur === null) {
+      var bm = text.match(/besparing[_\s-]?counterfactual[_\s-]?eur\s*[:=]\s*(-?\d+(?:[.,]\d+)?)/i);
+      if (bm) blocks.besparingCounterfactualEur = firstNumber(bm[1]);
+    }
+    return blocks;
+  }
+
+  function pendelDetected(blocks, text) {
+    var pendel = blocks && blocks.pendel ? blocks.pendel : {};
+    var aantal = firstNumber(pendel.gedetecteerd);
+    if (aantal !== null && aantal > 0) return true;
+    return /PENDEL\s+gedetecteerd/i.test(String(text || ""));
+  }
+
+  function blockLocked(blocks, name) {
+    var block = blocks && blocks[name] ? blocks[name] : {};
+    return toBool(block.vergrendeld) === true;
   }
 
   function cleanLabelValue(s) {
@@ -1697,6 +1952,8 @@ de werking.
       var parsedTextFields = parseReadableReport(reportTextAll);
       if (parsedTextFields) textFields = parsedTextFields.fields || {};
     } catch (e) { /* tekstfallback is optioneel */ }
+    var statusBlocks = collectStatusBlocks(data);
+    var timeoutTransient = nightTimeoutTransient(data, reportTextAll);
     var snapshotObj = findKey(data, ["snapshot"]);
     function isSensorId(v) {
       return typeof v === "string" &&
@@ -1837,9 +2094,12 @@ de werking.
       } else if (pauzeState === false && mismatchState === false) {
         healthLevel = "ok"; healthPill = "OK";
       } else if (/(error|fout|kritiek|critical|storing)/.test(healthText) ||
-          warnings.some(function (w) { return /error|fout|critical/i.test(w); })) {
+          warnings.some(function (w) {
+            return /error|fout|critical/i.test(w) &&
+              !(timeoutTransient && /TimeoutError|Connection timed out|timed out/i.test(w));
+          })) {
         healthLevel = "bad"; healthPill = "Actie nodig";
-      } else if (hasWarning) {
+      } else if (hasWarning && !timeoutTransient) {
         healthLevel = "bad"; healthPill = "Actie nodig";
       } else if (learning || antiPendel) {
         healthLevel = "warn"; healthPill = "Let op";
@@ -1849,9 +2109,17 @@ de werking.
     }
 
     var snapTempNum = snapshotNumber(["battery_temp_c", "battery_temp", "temp_c", "temperature_c"]);
-    var tempVal = snapTempNum !== null
-      ? (Math.round(snapTempNum * 10) / 10) + " \u00b0C"
-      : scalarOrText(findKey(data, ["battery_temp", "batterij_temp", "battery_temperature", "temp"]), textFields.battery_temp);
+    var tempVal;
+    if (statusBlocks.temp) {
+      tempVal = (Math.round(statusBlocks.temp.waardeC * 10) / 10) + " \u00b0C" +
+        (statusBlocks.temp.bron === "°f"
+          ? (statusBlocks.temp.omgerekend ? " (uit \u00b0F)" : " (bron \u00b0F)")
+          : "");
+    } else {
+      tempVal = snapTempNum !== null
+        ? (Math.round(snapTempNum * 10) / 10) + " \u00b0C"
+        : scalarOrText(findKey(data, ["battery_temp", "batterij_temp", "battery_temperature", "temp"]), textFields.battery_temp);
+    }
     var snapSocNum = snapshotNumber(["soc_pct", "soc_percent", "soc", "state_of_charge"]);
     var socVal = snapSocNum !== null
       ? snapSocNum.toFixed(1) + "%"
@@ -1928,6 +2196,10 @@ de werking.
       if (hw.blocked_no_channel) {
         hwRows.push({ k: "HW kanaal", v: "geen kanaal", level: "bad", pill: "Geblokkeerd" });
       }
+      if (hwSocBlocked(hw) && !incomplete) {
+        hwRows.push({ k: "HW SoC-blokkade",
+          v: "veilig overgeslagen (accu-SoC < ~30%)", level: "warn", pill: "Geen fout" });
+      }
       if (hw.invert_battery_sign) {
         hwRows.push({ k: "HW teken batterij", v: "omgekeerd", level: "warn", pill: "Let op" });
       }
@@ -1937,12 +2209,71 @@ de werking.
       if (hw.p1_accu_consistent === false) {
         hwRows.push({ k: "HW P1/accu", v: "niet consistent", level: "warn", pill: "Let op" });
       }
+      if (hw.error_code !== null && hw.error_code !== 0) {
+        hwRows.push({ k: "HW error_code", v: String(hw.error_code), level: "bad", pill: "Fout" });
+      }
       return hwRows;
+    }
+
+    function statusBlockRows() {
+      var out = [];
+      if (statusBlocks.pendel) {
+        var pendelHit = pendelDetected(statusBlocks, reportTextAll);
+        out.push({ k: "Pendel-wacht",
+          v: "gedetecteerd=" + fmt(statusBlocks.pendel.gedetecteerd) +
+             " · vergrendeld=" + fmt(statusBlocks.pendel.vergrendeld) +
+             " · modus=" + fmt(statusBlocks.pendel.laatste_modus),
+          level: pendelHit ? "warn" : null, pill: pendelHit ? "Ingegrepen" : null });
+      }
+      if (statusBlocks.twin) {
+        out.push({ k: "Twin-wacht",
+          v: "pct=" + fmt(statusBlocks.twin.pct) + " · uren=" + fmt(statusBlocks.twin.uren) +
+             " · vergrendeld=" + fmt(statusBlocks.twin.vergrendeld),
+          level: blockLocked(statusBlocks, "twin") ? "warn" : null,
+          pill: blockLocked(statusBlocks, "twin") ? "Vergrendeld" : null });
+      }
+      if (statusBlocks.eta) {
+        out.push({ k: "Eta-wacht",
+          v: "laatste_eta=" + fmt(statusBlocks.eta.laatste_eta) +
+             " · span_uren=" + fmt(statusBlocks.eta.span_uren) +
+             " · vergrendeld=" + fmt(statusBlocks.eta.vergrendeld),
+          level: blockLocked(statusBlocks, "eta") ? "warn" : null,
+          pill: blockLocked(statusBlocks, "eta") ? "Vergrendeld" : null });
+      }
+      if (statusBlocks.bmsGuard) {
+        var bmsActief = toBool(statusBlocks.bmsGuard.actief) === true;
+        out.push({ k: "BMS-guard",
+          v: "actief=" + fmt(statusBlocks.bmsGuard.actief) +
+             " · limiet=" + fmt(statusBlocks.bmsGuard.bms_limiet_w) + " W" +
+             " · gevraagd=" + fmt(statusBlocks.bmsGuard.gevraagd_w) + " W",
+          level: bmsActief ? "warn" : null, pill: bmsActief ? "Begrensd" : null });
+      }
+      if (statusBlocks.netlimiet) {
+        out.push({ k: "Netlimiet",
+          v: (statusBlocks.netlimiet.fasen ? statusBlocks.netlimiet.fasen + "-fase" : "fase onbekend") +
+             " · fase=" + fmt(statusBlocks.netlimiet.perFaseW) + " W" +
+             " · totaal=" + fmt(statusBlocks.netlimiet.totaalW) + " W",
+          level: statusBlocks.netlimiet.consistent === false ? "bad" : "ok",
+          pill: statusBlocks.netlimiet.consistent === false ? "Inconsistent" : "OK" });
+      }
+      if (statusBlocks.besparingCounterfactualEur !== null) {
+        out.push({ k: "Besparing (counterfactual)",
+          v: "\u20ac" + statusBlocks.besparingCounterfactualEur.toFixed(2).replace(".", ",") });
+      }
+      var founder = founderId(reportTextAll + "\n" +
+        (founderInput && founderInput.value ? founderInput.value : ""));
+      if (founder) {
+        out.push({ k: "Founder-ID", v: founder,
+          level: founder === "FOUNDER-0000" ? "ok" : null,
+          pill: founder === "FOUNDER-0000" ? "Oprichter" : null });
+      }
+      return out;
     }
 
     var hasCore = findKey(data, ["version", "arvis_version", "versie"]) !== undefined ||
       findKey(data, ["action", "actie", "current_action"]) !== undefined;
     var rows = hardwareStatRows();
+    var extraStatusRows = statusBlockRows();
     if (hasCore) {
       rows = [
         { k: "Versie", v: findKey(data, ["version", "arvis_version", "versie"]) },
@@ -1958,7 +2289,9 @@ de werking.
           level: learning ? "warn" : null, pill: learning ? "Leermodus" : null },
         { k: "2R2C-twin status", v: twinDisplay !== null ? twinDisplay : twinExisting,
           level: twinLevel, pill: twinPill }
-      ].concat(rows);
+      ].concat(rows).concat(extraStatusRows);
+    } else {
+      rows = rows.concat(extraStatusRows);
     }
     statsEl.innerHTML = rows.map(function (r) {
       var pill = r.level ? '<span class="pill ' + r.level + '">' + escapeHtml(r.pill || "") + "</span>" : "";
