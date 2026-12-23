@@ -479,7 +479,8 @@ Pak daarna de `ARVIS_DIAG_B64`-gegevens uit. Daarin vindt u onder andere:
 
 - de **9 MPC-scenario's** (de rekenmodellen waarmee ARVIS beslist wat het met de accu doet),
 - de actuele **momentopname** (`snapshot`) van het systeem,
-- de ruwe gegevens van de **thermal twin** (`thermal_twin_raw`) — het model dat voorspelt hoe warm of koud de accu wordt.
+- de ruwe gegevens van de **thermal twin** (`thermal_twin_raw`) — het zelflerende warmtemodel (2R2C) dat berekent hoe snel uw woning afkoelt en opwarmt (en niet de temperatuur van de accu).
+- Kijk voor de actuele meetwaarden altijd naar de **10-seconden samenvatting** en de actuele **momentopname** (`snapshot`), en niet naar de oude opstartwaarden onder `ontdekking.entities_waarden`.
 
 ## De 4 meest voorkomende oorzaken — controleer hier altijd op
 

@@ -496,6 +496,19 @@ class PromptPariteitTests(unittest.TestCase):
             self.assertIn(pattern, self.markdown, "ontbreekt in SUPPORT_BOT_PROMPT.md: %s" % pattern)
             self.assertIn(pattern, self.embedded, "ontbreekt in docs/index.html: %s" % pattern)
 
+    def test_verouderde_thermal_twin_uitleg_komt_niet_meer_voor(self):
+        verouderd = "het model dat voorspelt hoe warm of koud de accu wordt"
+        self.assertNotIn(verouderd, self.markdown, "SUPPORT_BOT_PROMPT.md bevat nog de oude thermal-twin-uitleg")
+        self.assertNotIn(verouderd, self.embedded, "docs/index.html bevat nog de oude thermal-twin-uitleg")
+
+    def test_thermal_twin_uitleg_en_opstart_snapshot_zijn_bijgewerkt(self):
+        for pattern in (
+            "het zelflerende warmtemodel (2R2C) dat berekent hoe snel uw woning afkoelt en opwarmt",
+            "niet naar de oude opstartwaarden onder `ontdekking.entities_waarden`",
+        ):
+            self.assertIn(pattern, self.markdown, "ontbreekt in SUPPORT_BOT_PROMPT.md: %s" % pattern)
+            self.assertIn(pattern, self.embedded, "ontbreekt in docs/index.html: %s" % pattern)
+
 
 @unittest.skipUnless(shutil.which("node"), "node is niet beschikbaar")
 class WebappJavaScriptTests(unittest.TestCase):
