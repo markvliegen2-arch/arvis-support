@@ -22,10 +22,11 @@ Uitvoer:
   staat een HTML-comment-marker waarmee de workflow een bestaande
   bot-reactie kan herkennen en bijwerken in plaats van duplicaten te plaatsen.
 - triage_labels.txt (een label per regel) en triage_result.json met
-  {"valid": ..., "labels": [...], "source": ..., "findings": [...]} voor de
+  {"valid": ..., "labels": [...], "managed_labels": [...],
+   "support_template": ..., "source": ..., "findings": [...]} voor de
   workflow en lokale tests.
-- Indien $GITHUB_OUTPUT gezet is: `valid=...` en `labels=...` (komma-gescheiden)
-  ook daarheen geschreven.
+- Indien $GITHUB_OUTPUT gezet is: `valid=...`, `labels=...` (komma-gescheiden)
+  en `support_template=...` ook daarheen geschreven.
 - Exitcode 0 bij beide uitkomsten; de workflow baseert zich op `valid`.
 """
 
@@ -39,6 +40,19 @@ import zlib
 START_MARKER = "=== ARVIS_DIAG_B64_START ==="
 END_MARKER = "=== ARVIS_DIAG_B64_END ==="
 BOT_MARKER = "<!-- arvis-auto-triage -->"
+
+# Bovengrens voor uitgepakte diagnose-JSON (bescherming tegen zip-bombs).
+MAX_DECOMPRESSED_BYTES = 2 * 1024 * 1024
+
+# Herkenbare kopjes van .github/ISSUE_TEMPLATE/support.yml. Alleen tickets die
+# via dit formulier zijn aangemaakt mogen automatisch gesloten worden.
+SUPPORT_TEMPLATE_MARKERS = (
+    "### Categorie",
+    "### Founding Tester",
+    "### Wat gebeurt er en wat verwachtte je?",
+    "### ARVIS Diagnose- of hardware-testrapport",
+    "Pre-flight (verplicht)",
+)
 
 HW_HEADER_RE = re.compile(
     r"(?im)^[ \t]*(?:={2,}[ \t]*)?(?:[0-9]+[A-Z]?[.)][ \t]*)?"
@@ -121,6 +135,70 @@ def find_key(data, candidates):
     return None
 
 
+SENSOR_ID_RE = re.compile(
+    r"^(?:sensor|binary_sensor|number|select|input_number|input_boolean)\.",
+    re.I,
+)
+
+
+def is_sensor_id(value):
+    """True voor een rauwe Home Assistant entity-ID (dat is geen meetwaarde)."""
+    return isinstance(value, str) and bool(SENSOR_ID_RE.match(value.strip()))
+
+
+def find_values(data, candidates):
+    """Alle geneste waarden voor de kandidaten, in documentvolgorde."""
+    wanted = {candidate.lower() for candidate in candidates}
+    found = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if str(key).lower() in wanted:
+                    found.append(value)
+                walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(data)
+    return found
+
+
+def find_measurement(data, candidates):
+    """Eerste kandidatwaarde die geen entity-ID is; scalars gaan voor objecten."""
+    values = find_values(data, candidates)
+    for value in values:
+        if not is_sensor_id(value) and not isinstance(value, (dict, list)):
+            return value
+    for value in values:
+        if not is_sensor_id(value):
+            return value
+    return values[0] if values else None
+
+
+def find_snapshot(data, candidates):
+    """Waarde uit het live snapshot-blok, als dat aanwezig is."""
+    if not isinstance(data, dict):
+        return None
+    snapshot = None
+    for key, value in data.items():
+        if str(key).lower() == "snapshot" and isinstance(value, dict):
+            snapshot = value
+            break
+    if snapshot is None:
+        return None
+    return find_measurement(snapshot, candidates)
+
+
+def pick_value(data, candidates):
+    """Snapshot (live meting) eerst, daarna het volledige rapport."""
+    value = find_snapshot(data, candidates)
+    if value is not None:
+        return value
+    return find_measurement(data, candidates)
+
+
 def walk_items(data):
     """Lever (key, value) voor alle geneste dicts/lijsten."""
     if isinstance(data, dict):
@@ -170,6 +248,30 @@ def compact(value, limit=300):
     if len(text) > limit:
         text = text[:limit].rstrip() + " …"
     return fix_epoch_dates(text.replace("\n", " ")) or "—"
+
+
+ZWSP = "\u200b"
+
+
+def md_cell(value, limit=300):
+    """Veilige Markdown-tabelcel: geen pipe-, newline-, mention- of HTML-injectie."""
+    text = compact(value, limit)
+    text = re.sub(r"[\r\n\u2028\u2029]+", " ", text)
+    text = text.replace("|", "\\|")
+    text = text.replace("@", "@" + ZWSP)
+    text = text.replace("<", "&lt;").replace(">", "&gt;")
+    return text.replace("`", "\\`")
+
+
+def text_field(text, patterns):
+    """Eerste waarde van een 'Label : waarde'-regel in de leesbare tekst."""
+    for pattern in patterns or ():
+        match = re.search(pattern, text or "", re.M)
+        if match:
+            value = match.group(1).strip()
+            if value:
+                return value
+    return None
 
 
 def parse_number(value):
@@ -278,6 +380,17 @@ def extract_b64_payload(text):
     return None
 
 
+def _inflate(raw, wbits):
+    """Pak één zlib/deflate-stream uit met een harde bovengrens."""
+    decompressor = zlib.decompressobj(wbits)
+    decoded = decompressor.decompress(raw, MAX_DECOMPRESSED_BYTES + 1)
+    if len(decoded) > MAX_DECOMPRESSED_BYTES or decompressor.unconsumed_tail:
+        raise ValueError(
+            "Uitgepakte diagnosegegevens zijn te groot (max %d MB)"
+            % (MAX_DECOMPRESSED_BYTES // (1024 * 1024)))
+    return decoded
+
+
 def decode_b64_payload(payload):
     """Base64 (URL-safe) + zlib/deflate-raw -> JSON-object."""
     clean = re.sub(r"[^A-Za-z0-9+/=_-]", "", payload or "")
@@ -287,9 +400,9 @@ def decode_b64_payload(payload):
     clean += "=" * (-len(clean) % 4)
     raw = base64.b64decode(clean)
     try:
-        decoded = zlib.decompress(raw)
+        decoded = _inflate(raw, zlib.MAX_WBITS)
     except zlib.error:
-        decoded = zlib.decompress(raw, -zlib.MAX_WBITS)
+        decoded = _inflate(raw, -zlib.MAX_WBITS)
     return json.loads(decoded.decode("utf-8"))
 
 
@@ -1024,7 +1137,7 @@ def compute_labels(data, valid, issue_text="", hardware=None, blocks=None):
     if "CT_FASE_BALANS_INFO" not in labels and re.search(
         r"ct[_\s-]|stroomklem|current[_\s-]?clamp|ct[_\s-]?plausib", both
     ) and re.search(r"implaus|omgekeerd|reversed|negatief|negative|ongeldig|mismatch", both):
-        labels.append("ct-waarschuwing")
+        labels.append("CT_OMGEKEERD")
 
     eta = parse_number(find_key(data, ["eta", "eta_status", "battery_eta", "batterij_eta"]))
     twin = parse_number(
@@ -1097,7 +1210,7 @@ LABEL_MEANINGS = {
         "ARVIS-oprichter (FOUNDER-0000) — prioriteit voor Brightlands-validatie.",
     "FOUNDER_TESTER":
         "Tweakers Founding Tester — prioriteit voor Brightlands-validatie.",
-    "ct-waarschuwing":
+    "CT_OMGEKEERD":
         "Mogelijke omgekeerde stroomklem (CT) op L1/L2/L3. Een stroomklem zit in de "
         "meterkast: laat dit nooit zelf aanpassen zonder erkende elektricien.",
     "leermodus":
@@ -1109,6 +1222,22 @@ LABEL_MEANINGS = {
         "Het ontladen van de accu is (tijdelijk) geblokkeerd, bijvoorbeeld door BMS-limieten "
         "of de veilige ondergrens.",
 }
+
+# Alle labels die de triage zelf beheert. De workflow verwijdert labels uit deze
+# lijst die niet meer in triage_labels.txt staan (reconciliatie). De oude naam
+# ct-waarschuwing staat erbij zodat die eenmalig wordt opgeruimd.
+MANAGED_LABELS = frozenset({
+    "rapport-compleet", "rapport-incompleet",
+    "FOUNDER_OPRICHTER", "FOUNDER_TESTER",
+    "hardware-setup", "HW_TEST_ONVOLLEDIG", "HW_TEST_SOC_OVERGESLAGEN",
+    "PENDEL_WACHT_INGEGREPEN", "TWIN_WACHT_VERGRENDELD",
+    "ETA_WACHT_VERGRENDELD", "BMS_GUARD_ACTIEF",
+    "NETLIMIET_INCONSISTENT", "HA_TIMEOUT_TRANSIENT",
+    "DISPATCH_SIGN_MISMATCH", "HA_RESTART_TRANSIENT",
+    "CT_FASE_BALANS_INFO", "CT_OMGEKEERD", "SHADOW_MODE_ACTIEF",
+    "leermodus", "dispatch-mismatch", "discharge-blokkade",
+    "ct-waarschuwing",
+})
 
 
 def _label_meanings(labels):
@@ -1122,20 +1251,44 @@ def _label_meanings(labels):
 
 # ---------- samenvatting ----------
 
-def core_rows(data):
-    return [
-        ("Versie", ["version", "arvis_version", "versie"]),
-        ("Driver / Profiel", ["driver", "driver_name", "profiel", "profile", "stuurprogramma"]),
-        ("Actie", ["action", "actie", "current_action", "mode"]),
-        ("Gezondheid", ["health", "gezondheid", "health_status", "status"]),
-        ("Batterij-temp", ["battery_temp", "batterij_temp", "battery_temperature", "temp"]),
-        ("SoC", ["soc", "SoC", "state_of_charge", "laadpercentage"]),
-        ("ETA-status (leermodus)", ["eta", "eta_status", "battery_eta", "batterij_eta"]),
-        ("2R2C-status (leermodus)", ["2r2c_status", "2r2c", "2R2C", "2r2c_twin", "twin_status", "thermal_twin_status"]),
-        ("Dispatch-mismatch", ["mismatch", "ct_mismatch", "dispatch_mismatch"]),
+def core_rows(data, issue_text=""):
+    rows = [
+        ("Versie", ["version", "arvis_version", "versie"],
+         [r"(?im)^\s*versie\s*[:=]\s*(.+)$"]),
+        ("Driver / Profiel", ["driver", "driver_name", "profiel", "profile", "stuurprogramma"],
+         [r"(?im)^\s*driver(?:/profiel)?\s*[:=]\s*(.+)$"]),
+        ("Actie", ["action", "actie", "current_action", "mode"],
+         [r"(?im)^\s*(?:huidige\s+)?actie\s*[:=]\s*(.+)$"]),
+        ("Gezondheid", ["health", "gezondheid", "health_status", "status"],
+         [r"(?im)^\s*(?:[-*]\s*)?gezondheid\s*[:=]\s*(.+)$"]),
+        ("Batterij-temp",
+         ["battery_temp", "batterij_temp", "battery_temp_c", "temp_c", "temperature_c",
+          "battery_temperature", "temp"],
+         [r"(?im)^\s*batterij[-\s_]?temp\s*[:=]\s*(.+)$"]),
+        ("SoC", ["soc", "SoC", "soc_pct", "soc_percent", "state_of_charge", "laadpercentage"],
+         [r"(?im)\bsoc\b\s*[:=]\s*([^|\n]+)"]),
+        ("ETA-status (leermodus)", ["eta", "eta_status", "battery_eta", "batterij_eta"],
+         [r"(?im)^\s*batterij-eta\s*[:=]\s*(.+)$"]),
+        ("2R2C-status (leermodus)",
+         ["2r2c_status", "2r2c", "2R2C", "2r2c_twin", "twin_status", "thermal_twin_status"],
+         [r"(?im)^\s*2r2c\s+status\s*[:=]\s*(.+)$"]),
+        ("Dispatch-mismatch", ["mismatch", "ct_mismatch", "dispatch_mismatch"],
+         [r"(?im)\bmismatch\s*[:=]\s*([^|\n]+)"]),
         ("Discharge-blokkade", ["discharge_blockade", "discharge-blokkade", "discharge_blocked",
-                                "ontladen_geblokkeerd", "blockade", "blocked"]),
+                                "ontladen_geblokkeerd", "blockade", "blocked"],
+         [r"(?im)^\s*discharge-blokkade\s*[:=]\s*(.+)$"]),
     ]
+    result = []
+    for label, candidates, patterns in rows:
+        value = pick_value(data, candidates)
+        if label == "Gezondheid":
+            # De exacte gezondheidsregel uit sectie 1 is betrouwbaarder dan een
+            # willekeurig genest "status"-veld.
+            value = text_field(issue_text, patterns) or value
+        elif value is None:
+            value = text_field(issue_text, patterns)
+        result.append((label, value))
+    return result
 
 
 def hardware_rows(hardware):
@@ -1186,15 +1339,15 @@ def format_warnings(data):
     if warnings is None:
         return "Geen waarschuwingen gevonden."
     if isinstance(warnings, str):
-        return fix_epoch_dates(warnings)
+        return md_cell(warnings)
     if isinstance(warnings, list):
         if not warnings:
             return "Geen recente waarschuwingen."
         lines = []
         for item in warnings[-10:]:
-            lines.append("- " + compact(item, 300))
+            lines.append("- " + md_cell(item, 300))
         return "\n".join(lines)
-    return compact(warnings)
+    return md_cell(warnings)
 
 
 def _status_text(value):
@@ -1326,25 +1479,24 @@ def build_summary(data, labels, source, hardware=None, founder=None, issue_text=
     if notice:
         lines += [notice, ""]
 
-    core = [(label, compact(find_key(data or {}, candidates)))
-            for label, candidates in core_rows(data or {})]
-    core = [(label, value) for label, value in core if value != "—"]
+    core = [(label, value) for label, value in core_rows(data or {}, issue_text)
+            if value is not None and compact(value) != "—"]
     if core:
         lines += ["## 10-seconden samenvatting", "", "| Onderdeel | Waarde |", "|---|---|"]
         for label, value in core:
-            lines.append("| %s | %s |" % (label, value))
+            lines.append("| %s | %s |" % (label, md_cell(value)))
 
     hw_rows = hardware_rows(hardware)
     if hw_rows:
         lines += ["## Hardware-test (1B)", "", "| Onderdeel | Waarde |", "|---|---|"]
         for label, value in hw_rows:
-            lines.append("| %s | %s |" % (label, compact(value)))
+            lines.append("| %s | %s |" % (label, md_cell(value)))
 
     extra_rows = status_rows(blocks, founder)
     if extra_rows:
         lines += ["", "## Status- en bewakingsblokken", "", "| Onderdeel | Waarde |", "|---|---|"]
         for label, value in extra_rows:
-            lines.append("| %s | %s |" % (label, compact(value)))
+            lines.append("| %s | %s |" % (label, md_cell(value)))
 
     lines += ["", "## Laatste waarschuwingen", "", format_warnings(data or {}),
               "", "valid=true", ""]
@@ -1367,8 +1519,9 @@ def rejection_summary(issue_text=""):
         "2. Het losse **hardware-testrapport** (`hardware_test_audit.txt`) met de sectie "
         "`1B. HARDWARE-TEST AUDIT`.\n"
         "\n"
-        "Dit ticket heeft daarom het label `rapport-incompleet` gekregen. Sleep het "
-        "gedownloade `.txt`-bestand alsnog in dit ticket (of in een reactie hieronder). "
+        "Dit ticket heeft daarom het label `rapport-incompleet` gekregen. Plak de "
+        "volledige tekst van het gedownloade `.txt`-bestand alsnog in dit ticket (of in "
+        "een reactie hieronder). "
         "Zodra het rapport erbij staat, draait de automatische triage opnieuw.\n"
         + notice_block +
         "\nvalid=false\n"
@@ -1383,15 +1536,22 @@ def unreadable_summary(detail, issue_text=""):
         "# ARVIS Support — diagnosebestand niet leesbaar\n"
         "\n"
         "Het `ARVIS_DIAG_B64`-blok in uw bericht kon niet worden uitgepakt (" + detail + "). "
-        "Sleep uw gedownloade `.txt`-diagnosebestand in dit ticket (of in een reactie "
-        "hieronder), of plak het volledige, ongekorte rapport opnieuw. Zodra het "
-        "rapport leesbaar is, draait de automatische triage opnieuw.\n"
+        "Plak de volledige tekst van uw gedownloade `.txt`-diagnosebestand in dit ticket "
+        "(of in een reactie hieronder), of plak het volledige, ongekorte rapport opnieuw. "
+        "Zodra het rapport leesbaar is, draait de automatische triage opnieuw.\n"
         + notice_block +
         "\nvalid=false\n"
     )
 
 
-def write_output(summary_md, valid, labels, source=None, findings=None):
+def is_support_template(text):
+    """True als het issue via .github/ISSUE_TEMPLATE/support.yml is aangemaakt."""
+    text = text or ""
+    return sum(1 for marker in SUPPORT_TEMPLATE_MARKERS if marker in text) >= 2
+
+
+def write_output(summary_md, valid, labels, source=None, findings=None,
+                 support_template=False):
     with open("report_summary.md", "w", encoding="utf-8") as fh:
         fh.write(summary_md)
         if not summary_md.endswith("\n"):
@@ -1403,8 +1563,10 @@ def write_output(summary_md, valid, labels, source=None, findings=None):
 
     with open("triage_result.json", "w", encoding="utf-8") as fh:
         json.dump(
-            {"valid": valid, "labels": labels, "source": source,
-             "findings": findings or []},
+            {"valid": valid, "labels": labels,
+             "managed_labels": sorted(MANAGED_LABELS),
+             "support_template": bool(support_template),
+             "source": source, "findings": findings or []},
             fh, ensure_ascii=False, indent=2,
         )
         fh.write("\n")
@@ -1416,6 +1578,7 @@ def write_output(summary_md, valid, labels, source=None, findings=None):
         with open(github_output, "a", encoding="utf-8") as fh:
             fh.write(flag + "\n")
             fh.write(labels_flag + "\n")
+            fh.write("support_template=%s\n" % ("true" if support_template else "false"))
     print(flag)
     print(labels_flag)
     return 0
@@ -1425,13 +1588,15 @@ def write_output(summary_md, valid, labels, source=None, findings=None):
 
 def main(argv):
     issue_text = read_issue_text(argv)
+    support_template = is_support_template(issue_text)
     founder = founder_id(issue_text)
     hardware = collect_hardware(None, issue_text)
     payload = extract_b64_payload(issue_text)
 
     if payload is None and not hardware["present"]:
         labels = compute_labels(None, False, issue_text, None)
-        return write_output(rejection_summary(issue_text), False, labels, source=None)
+        return write_output(rejection_summary(issue_text), False, labels, source=None,
+                            support_template=support_template)
 
     data = None
     source = "hardware" if payload is None else "diagnose"
@@ -1441,12 +1606,13 @@ def main(argv):
         except (ValueError, zlib.error, json.JSONDecodeError, UnicodeDecodeError) as exc:
             safe_exc = str(exc).splitlines()[0][:200] if str(exc) else exc.__class__.__name__
             labels = compute_labels(None, False, issue_text, None)
-            return write_output(unreadable_summary(safe_exc, issue_text), False, labels, source="diagnose")
+            return write_output(unreadable_summary(safe_exc, issue_text), False, labels,
+                                source="diagnose", support_template=support_template)
         if not isinstance(data, dict):
             labels = compute_labels(None, False, issue_text, None)
             return write_output(
                 unreadable_summary("geen JSON-object in het B64-blok", issue_text), False, labels,
-                source="diagnose",
+                source="diagnose", support_template=support_template,
             )
         if START_MARKER not in issue_text and END_MARKER not in issue_text:
             source = "json"
@@ -1457,7 +1623,8 @@ def main(argv):
     findings = [label for label in labels
                 if label not in ("rapport-compleet", "rapport-incompleet")]
     summary = build_summary(data, labels, source, hardware, founder, issue_text, blocks)
-    return write_output(summary, True, labels, source=source, findings=findings)
+    return write_output(summary, True, labels, source=source, findings=findings,
+                        support_template=support_template)
 
 
 if __name__ == "__main__":

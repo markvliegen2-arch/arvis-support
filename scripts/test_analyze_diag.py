@@ -117,6 +117,64 @@ class AnalyzeDiagTests(unittest.TestCase):
         self.assertIn("rapport-compleet", result["labels"])
         self.assertIn("valid=true", summary)
 
+    def test_markdown_escaping_van_dynamische_waarden(self):
+        data = self.variant(versie="0.9.204 | @admin <b>x</b>")
+        result, summary = self.run_analysis(full_report(data))
+        self.assertTrue(result["valid"])
+        self.assertIn("0.9.204 \\| @\u200badmin &lt;b&gt;x&lt;/b&gt;", summary)
+
+    def test_gezondheidsregel_met_pipe_verbreekt_tabel_niet(self):
+        data = self.variant(health="pauze=False | mismatch=False")
+        _, summary = self.run_analysis(full_report(data))
+        self.assertIn("pauze=False \\| mismatch=False", summary)
+
+    def test_sensor_id_wordt_niet_als_meetwaarde_getoond(self):
+        data = self.variant(
+            battery_temp="sensor.huis_goodwe_battery_temperature",
+            koude_status={"battery_temp_c": 13.8},
+        )
+        result, summary = self.run_analysis(full_report(data))
+        self.assertTrue(result["valid"])
+        self.assertNotIn("sensor.huis_goodwe_battery_temperature", summary)
+        self.assertIn("13.8", summary)
+
+    def test_snapshot_gaat_voor_op_losse_waarden(self):
+        data = self.variant(snapshot={"soc_pct": 42.0}, soc="99")
+        _, summary = self.run_analysis(full_report(data))
+        self.assertIn("| SoC | 42.0 |", summary)
+        self.assertNotIn("| SoC | 99 |", summary)
+
+    def test_decompressie_limiet_tegen_zipbom(self):
+        big = {"x": "A" * (analyze_diag.MAX_DECOMPRESSED_BYTES + 1024)}
+        result, summary = self.run_analysis(
+            "=== ARVIS_DIAG_B64_START ===\n" + b64(big) + "\n=== ARVIS_DIAG_B64_END ===")
+        self.assertFalse(result["valid"])
+        self.assertIn("te groot", summary)
+
+    def test_ct_omgekeerd_label_bij_verdachte_balans(self):
+        data = self.variant(
+            ct_status="implausibel",
+            p1={"l1_w": 1200, "l2_w": 800, "l3_w": -1323, "totaal_w": 5000},
+        )
+        result, _ = self.run_analysis(full_report(data))
+        self.assertIn("CT_OMGEKEERD", result["labels"])
+        self.assertNotIn("CT_FASE_BALANS_INFO", result["labels"])
+
+    def test_support_template_herkenning(self):
+        template = "\n".join([
+            "### Categorie", "Hardware-test / Omvormer-koppeling",
+            "### Founding Tester (Tweakers)", "Geen / niet van toepassing",
+            "### Wat gebeurt er en wat verwachtte je?", "Accu laadt niet",
+            "### ARVIS Diagnose- of hardware-testrapport", "…",
+            "### Pre-flight (verplicht)", "- [x] aangevinkt",
+        ])
+        self.assertTrue(analyze_diag.is_support_template(template))
+        self.assertFalse(analyze_diag.is_support_template("Kort bericht zonder rapport"))
+        self.assertFalse(analyze_diag.is_support_template("### Categorie\nx"))
+
+    def test_alle_uitgegeven_labels_zijn_beheerd(self):
+        self.assertTrue(python_label_constants() <= analyze_diag.MANAGED_LABELS)
+
     def test_diag_json_met_b64_sleutel(self):
         result, _ = self.run_analysis(json.dumps({"ARVIS_DIAG_B64": b64(DIAG)}))
         self.assertTrue(result["valid"])
@@ -469,6 +527,33 @@ class PariteitTriageWebappTests(unittest.TestCase):
             self.assertTrue(js_values, "drempel %s niet gevonden in docs/index.html" % name)
             self.assertEqual(py_values, js_values, "drempel %s wijkt af" % name)
 
+    def test_ct_label_pariteit_python_js_en_prompt(self):
+        self.assertIn("CT_OMGEKEERD", self.python_source)
+        self.assertIn('"CT_OMGEKEERD"', self.html)
+        self.assertIn("CT_OMGEKEERD", read_file(SUPPORT_PROMPT_MD))
+        self.assertNotIn("CT-WAARSCHUWING", self.html)
+
+    @unittest.skipUnless(shutil.which("node"), "node is niet beschikbaar")
+    def test_is_sensor_id_pariteit_python_en_js(self):
+        function_source = extract_js_function(self.html, "isSensorId", "scalarOrText")
+        runner = function_source + "\n" + (
+            "const cases = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8'));\n"
+            "process.stdout.write(JSON.stringify(cases.map(isSensorId)));\n"
+        )
+        cases = [
+            "sensor.foo", "binary_sensor.bar", "number.x", "input_boolean.y",
+            "climate.thermostat", "switch.plug", "FOUNDER-0001", "13.8", "", None,
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            runner_path = os.path.join(tmp, "sensor_runner.js")
+            cases_path = os.path.join(tmp, "cases.json")
+            with open(runner_path, "w", encoding="utf-8") as fh:
+                fh.write(runner)
+            with open(cases_path, "w", encoding="utf-8") as fh:
+                json.dump(cases, fh)
+            output = json.loads(run_node(runner_path, cases_path))
+        self.assertEqual(output, [analyze_diag.is_sensor_id(case) for case in cases])
+
 
 class PromptPariteitTests(unittest.TestCase):
     """Bewaakt dat de ingebouwde support-prompt gelijk blijft aan het .md-bestand."""
@@ -560,6 +645,11 @@ class WebappJavaScriptTests(unittest.TestCase):
             "ip_172": "gateway 172.16.3.4",
             "ip_192": "HA draait op http://192.168.1.50:8123",
             "ip_localhost": "http://127.0.0.1:8123",
+            "mac": "interface aa:bb:cc:dd:ee:ff up",
+            "ipv6_compressed": "link-local fe80::1",
+            "ipv6_full": "addr 2001:db8:85a3:0:0:8a2e:370:7334",
+            "tijdbereik": "Van 16:45-22:15 gepland",
+            "kloktijd": "om 12:30:45 klaar",
             "private_key": "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIabcdef\n-----END PRIVATE KEY-----",
         }
         for number in range(11):
@@ -592,9 +682,41 @@ class WebappJavaScriptTests(unittest.TestCase):
         self.assertIn("[ED25519-SLEUTEL GEMASKEERD]", output["private_key"])
         for key in ("ip_10", "ip_172", "ip_192", "ip_localhost"):
             self.assertIn("[INTERN IP GEMASKEERD]", output[key], key)
+        self.assertIn("[MAC GEMASKEERD]", output["mac"])
+        self.assertIn("[IPv6 GEMASKEERD]", output["ipv6_compressed"])
+        self.assertIn("[IPv6 GEMASKEERD]", output["ipv6_full"])
+        self.assertEqual(output["tijdbereik"], "Van 16:45-22:15 gepland")
+        self.assertEqual(output["kloktijd"], "om 12:30:45 klaar")
         for number in range(11):
             for founder in ("FOUNDER-%04d" % number, "FOUNDER%04d" % number):
                 self.assertEqual(output["founder_" + founder], "Founder-ID: %s" % founder)
+
+    def test_sanitize_report_laat_b64_intact_en_maskeert_leesbare_delen(self):
+        payload = b64(DIAG)
+        text = ("ARVIS DIAGNOSE RAPPORT\nmail jan.jansen@example.nl\n"
+                "=== ARVIS_DIAG_B64_START ===\n" + payload +
+                "\n=== ARVIS_DIAG_B64_END ===\neinde")
+        functions = "\n".join([
+            extract_js_function(self.html, "sanitizeText", "sanitizeReport"),
+            extract_js_function(self.html, "sanitizeReport", "fallbackCopy"),
+        ])
+        runner = functions + "\n" + (
+            "const fs = require('fs');\n"
+            "const text = fs.readFileSync(process.argv[2], 'utf8');\n"
+            "process.stdout.write(JSON.stringify(sanitizeReport(text)));\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            runner_path = os.path.join(tmp, "report_runner.js")
+            text_path = os.path.join(tmp, "report.txt")
+            with open(runner_path, "w", encoding="utf-8") as fh:
+                fh.write(runner)
+            with open(text_path, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            output = json.loads(run_node(runner_path, text_path))
+        self.assertIn(payload, output["text"])
+        self.assertNotIn("jan.jansen@example.nl", output["text"])
+        self.assertIn("[E-MAIL GEMASKEERD]", output["text"])
+        self.assertEqual(output["total"], 1)
 
     def test_ct_fase_balans_logica_is_informatief_bij_1_negatieve_fase(self):
         functions = "\n".join(

@@ -10,11 +10,18 @@ permissions:
   contents: read
   issues: write
 
+# Eén triage tegelijk per issue: snelle edits/comments mogen elkaar niet
+# inhalen (dubbele bot-comments of verkeerde labels).
+concurrency:
+  group: arvis-triage-${{ github.event.issue.number }}
+  cancel-in-progress: true
+
 jobs:
   triage:
     # Voorkom loops door de bot zelf (eigen reacties triggeren geen nieuwe run).
     if: ${{ github.event_name != 'issue_comment' || github.event.sender.login != 'github-actions[bot]' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Repository uitchecken
         uses: actions/checkout@v4
@@ -33,12 +40,15 @@ jobs:
       - name: Labels aanmaken en toepassen
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          REPO: ${{ github.repository }}
         run: |
           while IFS= read -r label; do
             [ -z "$label" ] && continue
             case "$label" in
               rapport-compleet)      color="10b981" ;;
               rapport-incompleet)    color="f59e0b" ;;
+              CT_OMGEKEERD)          color="ef4444" ;;
               ct-waarschuwing)       color="ef4444" ;;
               leermodus)             color="f59e0b" ;;
               dispatch-mismatch)     color="ef4444" ;;
@@ -52,38 +62,38 @@ jobs:
               FOUNDER_TESTER)        color="eab308" ;;
               *)                     color="8fa8a8" ;;
             esac
-            gh label create "$label" --color "$color" --force \
-              --repo "${{ github.repository }}" || true
+            gh label create "$label" --color "$color" --force --repo "$REPO" || true
           done < triage_labels.txt
 
           LABELS="$(paste -sd, triage_labels.txt)"
-          gh issue edit "${{ github.event.issue.number }}" \
-            --add-label "$LABELS" \
-            --repo "${{ github.repository }}"
+          gh issue edit "$ISSUE_NUMBER" --add-label "$LABELS" --repo "$REPO"
 
-          # Het tegenovergestelde rapportstatus-label opruimen.
-          if grep -qx "rapport-compleet" triage_labels.txt; then
-            OLD_LABEL="rapport-incompleet"
-          else
-            OLD_LABEL="rapport-compleet"
-          fi
-          gh issue edit "${{ github.event.issue.number }}" \
-            --remove-label "$OLD_LABEL" \
-            --repo "${{ github.repository }}" || true
+          # Reconciliatie: beheerde triage-labels die niet meer van toepassing
+          # zijn op de nieuwste issue-tekst opruimen (bijv. HW_TEST_ONVOLLEDIG
+          # zodra een volledig rapport is toegevoegd).
+          jq -r '.managed_labels[]' triage_result.json | while IFS= read -r label; do
+            if ! grep -qxF "$label" triage_labels.txt; then
+              gh issue edit "$ISSUE_NUMBER" --remove-label "$label" --repo "$REPO" || true
+            fi
+          done
 
       - name: Samenvatting als reactie plaatsen of bijwerken
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          REPO: ${{ github.repository }}
         run: |
-          EXISTING="$(gh api "repos/${{ github.repository }}/issues/${{ github.event.issue.number }}/comments" \
-            --jq '[.[] | select(.body | contains("<!-- arvis-auto-triage -->"))] | last | .id // empty')"
+          # Alleen een comment van de bot zelf met de marker mag worden
+          # bijgewerkt; gebruikers kunnen de marker niet kapen.
+          EXISTING="$(gh api "repos/${REPO}/issues/${ISSUE_NUMBER}/comments" \
+            --jq '[.[] | select(.user.login == "github-actions[bot]" and (.body | contains("<!-- arvis-auto-triage -->")))] | last | .id // empty')"
           if [ -n "$EXISTING" ]; then
-            gh api -X PATCH "repos/${{ github.repository }}/issues/comments/${EXISTING}" \
+            gh api -X PATCH "repos/${REPO}/issues/comments/${EXISTING}" \
               -F body=@report_summary.md
           else
-            gh issue comment "${{ github.event.issue.number }}" \
+            gh issue comment "$ISSUE_NUMBER" \
               --body-file report_summary.md \
-              --repo "${{ github.repository }}"
+              --repo "$REPO"
           fi
 
       # --- Optioneel: volledige AI-analyse ---
@@ -95,15 +105,21 @@ jobs:
         if: ${{ steps.analyze.outputs.valid == 'true' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          REPO: ${{ github.repository }}
         run: >-
-          gh issue reopen "${{ github.event.issue.number }}"
-          --repo "${{ github.repository }}" || true
+          gh issue reopen "$ISSUE_NUMBER"
+          --repo "$REPO" || true
 
       - name: Ticket sluiten als diagnoserapport ontbreekt bij openen
-        if: ${{ steps.analyze.outputs.valid == 'false' && github.event_name == 'issues' && github.event.action == 'opened' }}
+        # Alleen tickets die via het support-formulier zijn aangemaakt; gewone
+        # vragen mogen nooit automatisch dichtgaan.
+        if: ${{ steps.analyze.outputs.valid == 'false' && steps.analyze.outputs.support_template == 'true' && github.event_name == 'issues' && github.event.action == 'opened' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          REPO: ${{ github.repository }}
         run: >-
-          gh issue close "${{ github.event.issue.number }}"
+          gh issue close "$ISSUE_NUMBER"
           --reason "not planned"
-          --repo "${{ github.repository }}"
+          --repo "$REPO"

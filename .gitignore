@@ -1,2 +1,5 @@
 __pycache__/
 *.pyc
+report_summary.md
+triage_labels.txt
+triage_result.json

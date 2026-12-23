@@ -280,6 +280,7 @@
       <button id="copyBtn" type="button" class="secondary" disabled>Kopieer AI-prompt + rapport</button>
       <a class="ticket-link" id="ticketLink" href="https://github.com/markvliegen2-arch/arvis-support/issues/new?template=support.yml" target="_blank" rel="noopener">Open GitHub Support Ticket</a>
     </div>
+    <p class="hint" id="publicHint">⚠ Een GitHub-supportticket is <strong>openbaar</strong>: het diagnose- of hardware-testrapport dat u daar plaatst (inclusief het <code>ARVIS_DIAG_B64</code>-blok) is voor iedereen zichtbaar. De webapp maskeert bekende gevoelige waarden in de leesbare tekst; controleer het rapport altijd zelf vóór het delen.</p>
     <div id="ticketInfo" class="alert warn hidden" role="status"></div>
     <div id="message" class="hidden"></div>
     <div id="aiShortcuts" class="row hidden">
@@ -724,7 +725,7 @@ de werking.
     // a) CT-plausibiliteit / omgekeerde stroomklemmen
     if (!phaseInfo && /(ct_|stroomklem|current[_\s-]?clamp|plausib)/.test(both) &&
         /(implaus|omgekeerd|reversed|negatief|negative|ongeldig|false|mismatch)/.test(both)) {
-      badges.push({ level: "bad", label: "CT-WAARSCHUWING",
+      badges.push({ level: "bad", label: "CT_OMGEKEERD",
         title: "⚠ Mogelijk omgekeerde stroomklem (CT) op L1/L2/L3",
         text: "De stroommetingen lijken niet plausibel. Veiligheidswaarschuwing: een stroomklem zit in de meterkast waar levensgevaarlijke spanning kan zijn — werk daar nooit zelf aan als u niet gekwalificeerd bent en schakel een erkende elektricien in." });
     }
@@ -1878,7 +1879,7 @@ de werking.
   }
 
   // --- GitHub-ticket: korte URL, volledige rapporttekst naar klembord ---
-  var TICKET_INFO = "GitHub Ticket wordt geopend \u2014 sleep uw gedownloade diagnose- of hardware-testbestand in het ticket (of plak met Ctrl+V) zodat alle gegevens meekomen.";
+  var TICKET_INFO = "GitHub Ticket wordt geopend \u2014 het lokaal geschoonde rapport staat op uw klembord: plak het in het ticket met Ctrl+V (of Cmd+V) zodat alle gegevens meekomen.";
 
   function buildTicketUrl() {
     var base = "https://github.com/markvliegen2-arch/arvis-support/issues/new?template=support.yml";
@@ -2355,10 +2356,29 @@ de werking.
     sub("GPS", /\b(-?\d{1,3}\.\d{4,})\s*[,;]\s*(-?\d{1,3}\.\d{4,})\b/g, "[GPS GEMASKEERD]");
     sub("GPS", /\b(lat(?:itude)?|lon(?:gitude)?|breedtegraad|lengtegraad)\b(\s*[:=]\s*["']?)-?\d{1,3}(?:\.\d+)?/gi, "$1$2[GEMASKEERD]");
     sub("GPS", /\b\d{1,3}\s*°\s*\d{1,2}\s*['′]\s*\d{1,2}(?:[.,]\d+)?\s*["″]?\s*[NSEW]\b/gi, "[GPS GEMASKEERD]");
+    sub("MAC", /\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b/gi, "[MAC GEMASKEERD]");
+    sub("IPv6", /(^|[^0-9a-f:])((?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4})(?![0-9a-f:])/gi, "$1[IPv6 GEMASKEERD]");
+    sub("IPv6", /(^|[^0-9a-f:])((?:[0-9a-f]{1,4}:)*[0-9a-f]{0,4}::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?)(?![0-9a-f:])/gi, "$1[IPv6 GEMASKEERD]");
     sub("IP", /\b(?:(?:10|127)\.\d{1,3}\.\d{1,3}\.\d{1,3}|(?:169\.254|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3})\b/g, "[INTERN IP GEMASKEERD]");
     var total = 0;
     Object.keys(counts).forEach(function (k) { total += counts[k]; });
     return { text: text, counts: counts, total: total };
+  }
+
+  function sanitizeReport(input) {
+    // Schoont de leesbare delen van een rapport, maar laat het ARVIS_DIAG_B64-blok
+    // byte-voor-byte intact: anders kan de triage het niet meer uitpakken.
+    var text = String(input || "");
+    var match = text.match(/=== ARVIS_DIAG_B64_START ===[\s\S]*?=== ARVIS_DIAG_B64_END ===/);
+    if (!match) return sanitizeText(text);
+    var start = text.indexOf(match[0]);
+    var before = sanitizeText(text.slice(0, start));
+    var after = sanitizeText(text.slice(start + match[0].length));
+    return {
+      text: before.text + match[0] + after.text,
+      counts: before.counts,
+      total: before.total + after.total
+    };
   }
 
   function fallbackCopy(text) {
@@ -2480,7 +2500,7 @@ de werking.
   function buildAiPrompt() {
     var prompt = document.getElementById("supportBotPrompt").textContent.trim();
     var jsonPart = sanitizeText(currentPretty);
-    var reportPart = sanitizeText(reportEl.value || "");
+    var reportPart = sanitizeReport(reportEl.value || "");
     var hwPart = "";
     var masked = jsonPart.total + reportPart.total;
     if (currentHardware && currentHardware.present) {
@@ -2750,7 +2770,7 @@ de werking.
     }
     e.preventDefault();
     var full = String(reportEl.value || "").trim();
-    if (full) await copyText(full);
+    if (full) await copyText(sanitizeReport(full).text);
     ticketInfoEl.textContent = TICKET_INFO;
     ticketInfoEl.classList.remove("hidden");
     window.open(buildTicketUrl(), "_blank", "noopener");

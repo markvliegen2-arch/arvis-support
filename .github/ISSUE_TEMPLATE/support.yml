@@ -57,9 +57,9 @@ body:
   - type: textarea
     id: diagnose-rapport
     attributes:
-      label: ARVIS Diagnose- of hardware-testrapport (plak tekst of sleep hier uw .txt/.json-bestand in)
+      label: ARVIS Diagnose- of hardware-testrapport (plak hier de volledige tekst)
       description: |
-        Sleep uw gedownloade bestand direct in dit vak, of plak de volledige tekst. Ondersteund: `arvis_diagnose_*.txt` (met `ARVIS_DIAG_B64`), `diag.json` en `hardware_test_audit.txt` (sectie `1B. HARDWARE-TEST AUDIT`).
+        Plak de volledige tekst van uw rapport. Een bestand hierin slepen werkt niet: GitHub maakt daar een bijlage-link van die de automatische triage niet kan uitlezen. Ondersteund: `arvis_diagnose_*.txt` (met `ARVIS_DIAG_B64`), `diag.json` en `hardware_test_audit.txt` (sectie `1B. HARDWARE-TEST AUDIT`).
       placeholder: |
         === ARVIS DIAGNOSE RAPPORT ===
         ...
