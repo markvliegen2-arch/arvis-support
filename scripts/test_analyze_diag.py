@@ -168,6 +168,13 @@ class AnalyzeDiagTests(unittest.TestCase):
         self.assertIn("CT_FASE_BALANS_INFO", result["labels"])
         self.assertNotIn("ct-waarschuwing", result["labels"])
 
+    def test_een_negatieve_fase_met_kloppend_totaal_is_informatief(self):
+        data = self.variant(p1={"l1_w": 1200, "l2_w": 800, "l3_w": -1323, "totaal_w": 677})
+        result, _ = self.run_analysis(full_report(data))
+        self.assertIn("CT_FASE_BALANS_INFO", result["labels"])
+        for foutlabel in ("ct-waarschuwing", "DISPATCH_SIGN_MISMATCH", "dispatch-mismatch"):
+            self.assertNotIn(foutlabel, result["labels"])
+
     def test_shadow_mode(self):
         data = self.variant(shadow_mode=True, dagen_geleerd=3)
         result, _ = self.run_analysis(full_report(data) + "\nWaarom stuurt ARVIS nog niet?")
@@ -509,6 +516,17 @@ class PromptPariteitTests(unittest.TestCase):
             self.assertIn(pattern, self.markdown, "ontbreekt in SUPPORT_BOT_PROMPT.md: %s" % pattern)
             self.assertIn(pattern, self.embedded, "ontbreekt in docs/index.html: %s" % pattern)
 
+    def test_ct_uitleg_1_fase_omvormer_op_3_fase(self):
+        for pattern in (
+            "1-fase omvormer",
+            "CT_FASE_BALANS_INFO",
+            "`huisverbruik - PV - accu-ontlading`",
+            "CT_OMGEKEERD",
+            "geen meterkastwaarschuwing",
+        ):
+            self.assertIn(pattern, self.markdown, "ontbreekt in SUPPORT_BOT_PROMPT.md: %s" % pattern)
+            self.assertIn(pattern, self.embedded, "ontbreekt in docs/index.html: %s" % pattern)
+
 
 @unittest.skipUnless(shutil.which("node"), "node is niet beschikbaar")
 class WebappJavaScriptTests(unittest.TestCase):
@@ -577,6 +595,43 @@ class WebappJavaScriptTests(unittest.TestCase):
         for number in range(11):
             for founder in ("FOUNDER-%04d" % number, "FOUNDER%04d" % number):
                 self.assertEqual(output["founder_" + founder], "Founder-ID: %s" % founder)
+
+    def test_ct_fase_balans_logica_is_informatief_bij_1_negatieve_fase(self):
+        functions = "\n".join(
+            extract_js_function(self.html, name, next_name)
+            for name, next_name in (
+                ("firstNumber", "escapeHtml"),
+                ("walkObjects", "signMismatch"),
+                ("phaseValues", "mixedSign"),
+                ("mixedSign", "sumMatchesTotal"),
+                ("sumMatchesTotal", "totalNumber"),
+                ("totalNumber", "ctPhaseBalance"),
+                ("ctPhaseBalance", "shadowModeActive"),
+            ))
+        runner = (
+            'var reportEl = { value: "" };\n' + functions + "\n" +
+            "const cases = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8'));\n"
+            "const out = {};\n"
+            "for (const key of Object.keys(cases)) out[key] = ctPhaseBalance(cases[key], '');\n"
+            "process.stdout.write(JSON.stringify(out));\n"
+        )
+        cases = {
+            "kloppend": {"p1": {"l1_w": 1200, "l2_w": 800, "l3_w": -1323, "totaal_w": 677}},
+            "onverklaarbaar": {"p1": {"l1_w": 1200, "l2_w": 800, "l3_w": -1323, "totaal_w": 5000}},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            runner_path = os.path.join(tmp, "ct_runner.js")
+            cases_path = os.path.join(tmp, "cases.json")
+            with open(runner_path, "w", encoding="utf-8") as fh:
+                fh.write(runner)
+            with open(cases_path, "w", encoding="utf-8") as fh:
+                json.dump(cases, fh)
+            output = json.loads(run_node(runner_path, cases_path))
+        self.assertTrue(output["kloppend"])
+        self.assertFalse(output["onverklaarbaar"])
+        # De badge-logica onderdrukt de CT-waarschuwing bij een kloppende fasebalans.
+        self.assertIn("if (!phaseInfo &&", self.html)
+        self.assertIn('label: "CT_FASE_BALANS_INFO"', self.html)
 
 
 if __name__ == "__main__":

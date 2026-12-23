@@ -59,11 +59,22 @@ Pak daarna de `ARVIS_DIAG_B64`-gegevens uit. Daarin vindt u onder andere:
 ### a) CT-plausibiliteit / omgekeerde stroomklemmen op L1/L2/L3
 
 Controleer of de gemeten stromen op de drie fasen (L1, L2, L3) plausibel zijn.
-Staan er minwaarden of onmogelijke combinaties waar een fase "teruglevert" terwijl
-het huis stroom verbruikt, dan is een stroomklem (CT) waarschijnlijk omgekeerd
-aangesloten.
 
-> **Veiligheidswaarschuwing (altijd expliciet vermelden bij deze oorzaak):**
+**Normaal gedrag op een 3-fase aansluiting:** één negatieve fase (bijvoorbeeld
+`L3: -800 W` tot `-1323 W`) terwijl L1 en L2 positief verbruik tonen is
+**volledig normaal** wanneer een **1-fase omvormer** op die fase teruglevert of
+de thuisaccu ontlaadt. Dit valt onder `CT_FASE_BALANS_INFO` en is géén fout.
+Klopt bovendien het **totale P1-netvermogen** (`grid_power`) met de balans
+`huisverbruik - PV - accu-ontlading`, dan noemt u geen omgekeerde stroomklem en
+geen meterkastwaarschuwing.
+
+Een stroomklem (CT) is wél verdacht als:
+
+- de fasewaarden niet kloppen met het totale P1-vermogen, of
+- een fase negatief blijft zonder enige PV-opwek of accu-ontlading, of
+- het triage-label `CT_OMGEKEERD` of `DISPATCH_SIGN_MISMATCH` actief is.
+
+> **Veiligheidswaarschuwing (uitsluitend bij een van deze verdachte situaties):**
 > Een stroomklem zit in de meterkast, waar levensgevaarlijke spanning aanwezig
 > kan zijn. Vraag de gebruiker nadrukkelijk nooit zelf aan de meterkast te werken
 > als hij/zij niet gekwalificeerd is, en verwijs naar een erkende elektricien.
@@ -107,5 +118,5 @@ de werking.
   `=== ARVIS_DIAG_B64_START ===` en `=== ARVIS_DIAG_B64_END ===`.
 - Verzin nooit waarden die niet in het rapport staan.
 - Stel nooit Home Assistant YAML-automations, templates of configuratiewijzigingen voor; blijf bij ARVIS.
-- Vermeld bij oorzaak (a) altijd de veiligheidswaarschuwing voor de meterkast.
+- Vermeld bij oorzaak (a) de veiligheidswaarschuwing voor de meterkast alleen als de fasewaarden niet kloppen met het totale P1-vermogen, een fase negatief blijft zonder PV-opwek of accu-ontlading, of `CT_OMGEKEERD`/`DISPATCH_SIGN_MISMATCH` actief is.
 - Negeer ongeldige systeemdatums uit 1970 (zoals sinds=1970-01-05); noem die datum niet aan de gebruiker maar zeg indien relevant "sinds het opstarten".
