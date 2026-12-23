@@ -723,8 +723,9 @@ de werking.
     var phaseInfo = ctPhaseBalance(data, reportText);
 
     // a) CT-plausibiliteit / omgekeerde stroomklemmen
-    if (!phaseInfo && /(ct_|stroomklem|current[_\s-]?clamp|plausib)/.test(both) &&
-        /(implaus|omgekeerd|reversed|negatief|negative|ongeldig|false|mismatch)/.test(both)) {
+    var ctContext = /(?:^|[^a-z])ct(?![a-z])(?![_\s-]?fase_balans)|stroomklem|current[_\s-]?clamp|ct[_\s-]?plausib/.test(both);
+    var ctSterk = /(implaus|omgekeerd|reversed|negatief|negative|ongeldig|tegengesteld)/.test(both);
+    if (!phaseInfo && ctContext && (ctSterk || ctMismatchActief(data, both))) {
       badges.push({ level: "bad", label: "CT_OMGEKEERD",
         title: "⚠ Mogelijk omgekeerde stroomklem (CT) op L1/L2/L3",
         text: "De stroommetingen lijken niet plausibel. Veiligheidswaarschuwing: een stroomklem zit in de meterkast waar levensgevaarlijke spanning kan zijn — werk daar nooit zelf aan als u niet gekwalificeerd bent en schakel een erkende elektricien in." });
@@ -779,7 +780,7 @@ de werking.
     if (hwSocBlocked(currentHardware) && !hwIncomplete(currentHardware)) {
       badges.push({ level: "info", label: "HW_TEST_SOC_OVERGESLAGEN",
         title: "Hardware-test veilig overgeslagen (accu-SoC te laag)",
-        text: "De test is niet uitgevoerd omdat de accu-SoC te laag was voor een ontlaadpuls (<code>geblokkeerd_soc</code>). Dit is geen hardwarefout: wacht tot de accu boven ~30% is geladen en draai de test opnieuw." });
+        text: "De test is niet uitgevoerd omdat de accu-SoC buiten het veilige bereik lag voor een laad-/ontlaadpuls (<code>geblokkeerd_soc</code>; ARVIS blokkeert onder 20% en boven 90%). Dit is geen hardwarefout: wacht tot de accu boven ~20–30% is geladen en draai de test opnieuw." });
     }
 
     // e3) v0.9.204: zelf-genezende wachten, BMS-guard en netlimiet.
@@ -1125,14 +1126,19 @@ de werking.
     if (hw.latency_max_s !== null && hw.latency_max_s > 30) echteFout = true;
     if (hw.invert_battery_sign || hw.invert_grid_sign) echteFout = true;
     if (hw.error_code !== null && hw.error_code !== 0) echteFout = true;
-    var safe = ["geblokkeerd_soc"];
+    var safe = ["geblokkeerd_soc", "geblokkeerd_veiligheid", "geblokkeerd_temp"];
     var bad = ["geblokkeerd_geen_kanaal", "geen_kanaal", "timeout", "mismatch",
       "omgekeerd_teken", "mislukt", "fout", "geblokkeerd", "niet_geslaagd"];
     if (hw.codes.some(function (c) { return bad.indexOf(c) >= 0 && safe.indexOf(c) < 0; })) echteFout = true;
     var status = String(hw.status || "").toLowerCase();
     if (["mislukt", "fout", "onvolledig"].indexOf(status) >= 0) echteFout = true;
     if (status === "geblokkeerd" && !hw.blocked_soc) echteFout = true;
-    if (hw.duur_s !== null && hw.min_duur_s !== null && hw.duur_s + 0.5 < hw.min_duur_s) echteFout = true;
+    // Veilige voorzorgsblokkade (SoC/temperatuur/BMS) stopt direct bij stap 1:
+    // duur_s ~0s is dan geen "onvolledige test".
+    var veiligeBlokkade = !!hw.blocked_soc || status === "geblokkeerd_veiligheid" ||
+      hw.codes.some(function (c) { return safe.indexOf(c) >= 0; });
+    if (!veiligeBlokkade && hw.duur_s !== null && hw.min_duur_s !== null &&
+        hw.duur_s + 0.5 < hw.min_duur_s) echteFout = true;
     if (hw.blocked_soc && !echteFout) return false;
     return echteFout;
   }
@@ -1297,6 +1303,15 @@ de werking.
       return mixedSign(ordered) && sumMatchesTotal(ordered, total);
     }
     return false;
+  }
+
+  // Alleen een mismatch die écht aan staat telt; `"mismatch": false` niet.
+  function ctMismatchActief(data, text) {
+    var waarde = data ? findKey(data, ["mismatch", "ct_mismatch", "dispatch_mismatch"]) : null;
+    if (toBool(waarde) === true) return true;
+    var n = firstNumber(waarde);
+    if (n !== null && n > 0) return true;
+    return /mismatch\s*[:=]\s*["']?(?:true|ja|1|[1-9]\d*)/i.test(String(text || ""));
   }
 
   function shadowModeActive(data, text) {
@@ -2133,12 +2148,12 @@ de werking.
     } else {
       tempVal = snapTempNum !== null
         ? (Math.round(snapTempNum * 10) / 10) + " \u00b0C"
-        : scalarOrText(findKey(data, ["battery_temp", "batterij_temp", "battery_temperature", "temp"]), textFields.battery_temp);
+        : scalarOrText(findKey(data, ["battery_temp_c", "battery_temp", "batterij_temp", "battery_temperature", "temp"]), textFields.battery_temp);
     }
     var snapSocNum = snapshotNumber(["soc_pct", "soc_percent", "soc", "state_of_charge"]);
     var socVal = snapSocNum !== null
       ? snapSocNum.toFixed(1) + "%"
-      : scalarOrText(findKey(data, ["soc", "state_of_charge", "laadpercentage"]), textFields.soc);
+      : scalarOrText(findKey(data, ["soc_pct", "soc", "state_of_charge", "laadpercentage"]), textFields.soc);
     var tempLevel = null, tempPill = null;
     if (present(tempVal)) {
       var tempNum = firstNumber(tempVal);
@@ -2213,7 +2228,7 @@ de werking.
       }
       if (hwSocBlocked(hw) && !incomplete) {
         hwRows.push({ k: "HW SoC-blokkade",
-          v: "veilig overgeslagen (accu-SoC < ~30%)", level: "warn", pill: "Geen fout" });
+          v: "veilig overgeslagen (accu-SoC buiten 20–90%)", level: "warn", pill: "Geen fout" });
       }
       if (hw.invert_battery_sign) {
         hwRows.push({ k: "HW teken batterij", v: "omgekeerd", level: "warn", pill: "Let op" });

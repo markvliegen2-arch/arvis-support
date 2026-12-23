@@ -87,8 +87,10 @@ BAD_HW_CODES = {
     "geblokkeerd_geen_kanaal", "geen_kanaal", "timeout", "mismatch",
     "omgekeerd_teken", "mislukt", "fout", "geblokkeerd", "niet_geslaagd",
 }
-# Een SoC-blokkade is een veilige voorzorgsblokkade, geen hardwarefout.
-SAFE_HW_CODES = {"geblokkeerd_soc"}
+# Een SoC-/temperatuur-/BMS-blokkade is een veilige voorzorgsblokkade, geen
+# hardwarefout. Deze codes mogen de duurcheck nooit tot een "onvolledige test"
+# maken: ARVIS stopt dan direct bij stap 1 (duur_s ~0 s < min_duur_s).
+SAFE_HW_CODES = {"geblokkeerd_soc", "geblokkeerd_veiligheid", "geblokkeerd_temp"}
 NIGHT_TIMEOUT_RE = re.compile(
     r"TimeoutError|asyncio[^\n]{0,40}timeout|websocket[^\n]{0,40}timed\s*out|"
     r"connection\s+timed\s*out",
@@ -657,7 +659,17 @@ def hardware_incomplete(info):
         echte_fout = True
     if status == "geblokkeerd" and not info.get("blocked_soc"):
         echte_fout = True
-    if (info.get("duur_s") is not None and info.get("min_duur_s") is not None
+    # Een veilige voorzorgsblokkade (SoC/temperatuur/BMS) stopt direct bij
+    # stap 1: duur_s ~0 s is dan géén "onvolledige test". Zonder deze
+    # uitzondering overschreef de duurcheck het HW_TEST_SOC_OVERGESLAGEN-label.
+    veilige_blokkade = bool(
+        info.get("blocked_soc")
+        or status == "geblokkeerd_veiligheid"
+        or any(str(code).strip().lower() in SAFE_HW_CODES
+               for code in info.get("codes") or []))
+    if (not veilige_blokkade
+            and info.get("duur_s") is not None
+            and info.get("min_duur_s") is not None
             and info["duur_s"] + 0.5 < info["min_duur_s"]):
         echte_fout = True
     if info.get("blocked_soc") and not echte_fout:
@@ -1064,6 +1076,33 @@ def ct_phase_balance(data, text):
     return False
 
 
+# Een CT-context is alleen een écht CT-signaal: het losse woord "CT"
+# (bijv. "CT-plausibiliteit"), stroomklem, current clamp of CT-plausibiliteit.
+# `ct[\s_-]` matchte ook "contract_status" en gaf daardoor op élk rapport een
+# valse waarschuwing.
+CT_CONTEXT_RE = re.compile(
+    r"(?:^|[^a-z])ct(?![a-z])(?![_\s-]?fase_balans)|stroomklem|"
+    r"current[_\s-]?clamp|ct[_\s-]?plausib", re.IGNORECASE)
+CT_STERK_RE = re.compile(
+    r"implaus|omgekeerd|reversed|negatief|negative|ongeldig|tegengesteld",
+    re.IGNORECASE)
+# Alleen een mismatch die écht aan staat telt; `"mismatch": false` niet.
+CT_MISMATCH_TEKST_RE = re.compile(
+    r"mismatch\s*[:=]\s*[\"']?(?:true|ja|1|[1-9]\d*)", re.IGNORECASE)
+
+
+def ct_mismatch_actief(data, text=""):
+    """True als een mismatch-veld daadwerkelijk true of een getal > 0 is."""
+    waarde = (find_key(data, ["mismatch", "ct_mismatch", "dispatch_mismatch"])
+              if data is not None else None)
+    if bool_value(waarde) is True:
+        return True
+    getal = parse_number(waarde)
+    if getal is not None and getal > 0:
+        return True
+    return bool(CT_MISMATCH_TEKST_RE.search(text or ""))
+
+
 def shadow_mode_active(data, text):
     shadow_flag = flag_true(data, ["shadow_mode", "schaduwmodus", "shadow", "inleerfase"])
     mode_value = find_key(data, ["mode", "modus", "current_mode", "besturing"])
@@ -1134,9 +1173,10 @@ def compute_labels(data, valid, issue_text="", hardware=None, blocks=None):
 
     # Bij een kloppende fasebalans (CT_FASE_BALANS_INFO) is "mogelijk omgekeerde
     # CT" misleidend: de tekens heffen elkaar dan juist normaal op.
-    if "CT_FASE_BALANS_INFO" not in labels and re.search(
-        r"ct[_\s-]|stroomklem|current[_\s-]?clamp|ct[_\s-]?plausib", both
-    ) and re.search(r"implaus|omgekeerd|reversed|negatief|negative|ongeldig|mismatch", both):
+    if ("CT_FASE_BALANS_INFO" not in labels
+            and CT_CONTEXT_RE.search(both)
+            and (CT_STERK_RE.search(both)
+                 or ct_mismatch_actief(data, both))):
         labels.append("CT_OMGEKEERD")
 
     eta = parse_number(find_key(data, ["eta", "eta_status", "battery_eta", "batterij_eta"]))
@@ -1185,8 +1225,9 @@ LABEL_MEANINGS = {
         "ARVIS zit in de 7-daagse inleerfase (shadow mode) en stuurt nog niet. "
         "Dat is normaal: ARVIS leert eerst uw huis en accu kennen.",
     "HW_TEST_SOC_OVERGESLAGEN":
-        "Hardware-test veilig overgeslagen omdat de accu-SoC te laag was voor een "
-        "ontlaadpuls; wacht tot de accu boven ~30% is geladen en draai de test opnieuw. "
+        "Hardware-test veilig overgeslagen omdat de accu-SoC buiten het veilige "
+        "bereik lag voor een laad-/ontlaadpuls (ARVIS blokkeert onder 20% en boven 90%). "
+        "Wacht tot de accu boven ~20–30% is geladen en draai de test opnieuw. "
         "Dit is een veilige voorzorgsblokkade, geen hardwarefout.",
     "PENDEL_WACHT_INGEGREPEN":
         "Zelf-genezende PendelWacht greep veilig in na >10 mode-wissels/uur "
@@ -1262,10 +1303,10 @@ def core_rows(data, issue_text=""):
         ("Gezondheid", ["health", "gezondheid", "health_status", "status"],
          [r"(?im)^\s*(?:[-*]\s*)?gezondheid\s*[:=]\s*(.+)$"]),
         ("Batterij-temp",
-         ["battery_temp", "batterij_temp", "battery_temp_c", "temp_c", "temperature_c",
+         ["battery_temp_c", "battery_temp", "batterij_temp", "temp_c", "temperature_c",
           "battery_temperature", "temp"],
          [r"(?im)^\s*batterij[-\s_]?temp\s*[:=]\s*(.+)$"]),
-        ("SoC", ["soc", "SoC", "soc_pct", "soc_percent", "state_of_charge", "laadpercentage"],
+        ("SoC", ["soc_pct", "soc", "SoC", "soc_percent", "state_of_charge", "laadpercentage"],
          [r"(?im)\bsoc\b\s*[:=]\s*([^|\n]+)"]),
         ("ETA-status (leermodus)", ["eta", "eta_status", "battery_eta", "batterij_eta"],
          [r"(?im)^\s*batterij-eta\s*[:=]\s*(.+)$"]),

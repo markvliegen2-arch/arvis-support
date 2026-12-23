@@ -413,6 +413,72 @@ class AnalyzeDiagTests(unittest.TestCase):
         self.assertNotIn("FOUNDER_TESTER", result["labels"])
         self.assertNotIn("FOUNDER_OPRICHTER", result["labels"])
 
+    # --- v0.9.205: red-team fixes -----------------------------------------
+
+    def test_contract_status_en_mismatch_false_geven_geen_ct_waarschuwing(self):
+        data = self.variant(
+            contract_status={"contract_type": "dynamisch"},
+            dispatch_status={"mismatch": False, "afwijking_w": 0.0,
+                             "opeenvolgend": 0},
+        )
+        result, _ = self.run_analysis(full_report(data))
+        self.assertNotIn("CT_OMGEKEERD", result["labels"])
+
+    def test_echte_ct_warning_blijft_werken(self):
+        tekst = ("pv=0 W en accu in standby, maar de net-fasevermogens "
+                 "hebben tegengestelde tekens (L1 500 W, L2 -300 W); "
+                 "controleer CT/p1-meting")
+        result, _ = self.run_analysis(full_report(DIAG) + "\n" + tekst)
+        self.assertIn("CT_OMGEKEERD", result["labels"])
+
+    def test_ct_mismatch_true_waarschuwt_wel(self):
+        data = self.variant(ct_mismatch=True)
+        result, _ = self.run_analysis(full_report(data))
+        self.assertIn("CT_OMGEKEERD", result["labels"])
+
+    def test_ct_context_regex_negeert_contract_status(self):
+        self.assertIsNone(
+            analyze_diag.CT_CONTEXT_RE.search('"contract_status": {}'))
+        self.assertIsNotNone(
+            analyze_diag.CT_CONTEXT_RE.search("controleer CT/p1-meting"))
+
+    def _audit_met(self, **velden):
+        audit = json.loads(json.dumps(DIAG["hardware_test_audit"]))
+        audit.update(velden)
+        return audit
+
+    def test_geblokkeerd_soc_korte_duur_is_veilige_voorzorg(self):
+        audit = self._audit_met(
+            duur_s=0.6, min_duur_s=20.0, max_duur_s=120.0,
+            eindoordeel="mislukt", status="geblokkeerd_veiligheid")
+        audit["stappen"] = [{
+            "nummer": 1, "naam": "nulmeting", "duur_s": 0.0,
+            "commando_w": 0.0, "battery_w_na": None, "net_w_na": None,
+            "latency_s": 0.0,
+            "code": "geblokkeerd_soc", "richting_ok": False}]
+        result, summary = self.run_analysis(full_report(
+            {"versie": "0.9.204", "hardware_test_audit": audit}))
+        self.assertIn("HW_TEST_SOC_OVERGESLAGEN", result["labels"])
+        self.assertNotIn("HW_TEST_ONVOLLEDIG", result["labels"])
+        hw = analyze_diag.collect_hardware(
+            {"hardware_test_audit": audit}, "")
+        self.assertTrue(hw["blocked_soc"])
+        self.assertFalse(analyze_diag.hardware_incomplete(hw))
+        self.assertIn("geen hardwarefout", summary)
+
+    def test_korte_duur_zonder_blokkade_blijft_onvolledig(self):
+        audit = self._audit_met(
+            duur_s=0.6, min_duur_s=20.0, max_duur_s=120.0,
+            eindoordeel="geslaagd", status="geslaagd")
+        audit["stappen"] = [{
+            "nummer": 1, "naam": "nulmeting", "duur_s": 0.6,
+            "commando_w": 0.0, "battery_w_na": 0.0, "net_w_na": 0.0,
+            "latency_s": 0.6,
+            "code": "geslaagd", "richting_ok": True}]
+        result, _ = self.run_analysis(full_report(
+            {"versie": "0.9.204", "hardware_test_audit": audit}))
+        self.assertIn("HW_TEST_ONVOLLEDIG", result["labels"])
+
 
 # ---------- pariteit: Python-triage, webapp en support-prompt ----------
 
