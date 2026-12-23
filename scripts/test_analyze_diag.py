@@ -9,11 +9,15 @@ Elke test schrijft naar een tijdelijke map, dus er blijven geen
 report_summary.md / triage_result.json in de repository achter.
 """
 
+import ast
 import base64
 import contextlib
 import io
 import json
 import os
+import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -343,6 +347,223 @@ class AnalyzeDiagTests(unittest.TestCase):
         result, _ = self.run_analysis(full_report(DIAG) + "\nFOUNDER0011")
         self.assertNotIn("FOUNDER_TESTER", result["labels"])
         self.assertNotIn("FOUNDER_OPRICHTER", result["labels"])
+
+
+# ---------- pariteit: Python-triage, webapp en support-prompt ----------
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+INDEX_HTML = os.path.join(REPO_ROOT, "docs", "index.html")
+SUPPORT_PROMPT_MD = os.path.join(REPO_ROOT, "SUPPORT_BOT_PROMPT.md")
+
+
+def read_file(path):
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
+def embedded_prompt(html):
+    """De ingebouwde kopie van SUPPORT_BOT_PROMPT.md in docs/index.html."""
+    match = re.search(
+        r'<script type="text/plain" id="supportBotPrompt">(.*?)</script>', html, re.S)
+    return match.group(1) if match else None
+
+
+def js_script_blocks(html):
+    """Alle inline JavaScript-blokken (dus zonder type="text/plain" e.d.)."""
+    blocks = []
+    for attrs, body in re.findall(r"<script\b([^>]*)>(.*?)</script>", html, re.S):
+        if "type=" in attrs and not re.search(
+                r'type=["\']?(?:text/javascript|module|application/javascript)', attrs):
+            continue
+        blocks.append(body)
+    return blocks
+
+
+def extract_js_function(source, name, next_name):
+    """Knip één JS-functie uit de bron tussen twee opeenvolgende functies."""
+    start = source.find("function %s(" % name)
+    end = source.find("function %s(" % next_name, start + 1)
+    if start < 0 or end < 0:
+        raise AssertionError("kon functie %s niet uit docs/index.html halen" % name)
+    snippet = source[start:end].rstrip()
+    assert snippet.endswith("}"), "onvolledige functie-extractie voor %s" % name
+    return snippet
+
+
+def js_string_array(source, variable):
+    match = re.search(r"var\s+%s\s*=\s*\[(.*?)\];" % re.escape(variable), source, re.S)
+    if not match:
+        raise AssertionError("JS-array %s niet gevonden in docs/index.html" % variable)
+    return re.findall(r'"([^"]+)"', match.group(1))
+
+
+def python_label_constants():
+    """Alle vaste labels die analyze_diag.py kan uitgeven, via AST (geen tekstgok)."""
+    tree = ast.parse(read_file(analyze_diag.__file__))
+    labels = set()
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "append"
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "labels"
+                and node.args and isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, str)):
+            labels.add(node.args[0].value)
+        if (isinstance(node, ast.Assign)
+                and any(isinstance(target, ast.Name) and target.id == "LABEL_MEANINGS"
+                        for target in node.targets)
+                and isinstance(node.value, ast.Dict)):
+            labels.update(
+                key.value for key in node.value.keys
+                if isinstance(key, ast.Constant) and isinstance(key.value, str))
+    return labels
+
+
+def run_node(script, *args):
+    result = subprocess.run(
+        ["node", script] + list(args), capture_output=True, text=True, timeout=60)
+    if result.returncode != 0:
+        raise AssertionError("node faalde: %s" % result.stderr.strip())
+    return result.stdout
+
+
+class PariteitTriageWebappTests(unittest.TestCase):
+    """Bewaakt dat de Python-triage en de webapp niet stil uit elkaar lopen."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.html = read_file(INDEX_HTML)
+        cls.python_source = read_file(analyze_diag.__file__)
+
+    def test_alle_vaste_hoofdletterlabels_bestaan_in_webapp(self):
+        labels = {label for label in python_label_constants()
+                  if label == label.upper() and "_" in label}
+        # Sanity: de AST-ontleding moet echt labels vinden.
+        self.assertIn("HW_TEST_ONVOLLEDIG", labels)
+        missing = sorted(label for label in labels if label not in self.html)
+        self.assertEqual(missing, [], "labels ontbreken in docs/index.html: %s" % missing)
+
+    def test_hardware_test_codes_zijn_gelijk_in_python_en_js(self):
+        self.assertEqual(set(js_string_array(self.html, "safe")),
+                         set(analyze_diag.SAFE_HW_CODES))
+        self.assertEqual(set(js_string_array(self.html, "bad")),
+                         set(analyze_diag.BAD_HW_CODES))
+
+    def test_kerndrempels_zijn_gelijk_in_python_en_js(self):
+        pairs = (
+            ("latency_max_s", r'latency_max_s"\]\s*>\s*(\d+)', r"latency_max_s\s*>\s*(\d+)"),
+            ("eta", r"\beta\s*<\s*(\d+)", r"etaNum\s*<\s*(\d+)"),
+            ("twin", r"\btwin\s*<\s*(\d+)", r"twinNum\s*<\s*(\d+)"),
+        )
+        for name, py_pattern, js_pattern in pairs:
+            py_values = set(re.findall(py_pattern, self.python_source))
+            js_values = set(re.findall(js_pattern, self.html))
+            self.assertTrue(py_values, "drempel %s niet gevonden in analyze_diag.py" % name)
+            self.assertTrue(js_values, "drempel %s niet gevonden in docs/index.html" % name)
+            self.assertEqual(py_values, js_values, "drempel %s wijkt af" % name)
+
+
+class PromptPariteitTests(unittest.TestCase):
+    """Bewaakt dat de ingebouwde support-prompt gelijk blijft aan het .md-bestand."""
+
+    KERNPATRONEN = (
+        "502 Bad Gateway",
+        "Broken pipe",
+        "HW_TEST_ONVOLLEDIG",
+        "CT_FASE_BALANS_INFO",
+        "SHADOW_MODE_ACTIEF",
+        "CT-plausibiliteit",
+        "Home Assistant YAML-automations",
+        "meterkast",
+        "maximaal 2 concrete vervolgstappen",
+        "Nederlands, Engels",
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        cls.html = read_file(INDEX_HTML)
+        cls.markdown = read_file(SUPPORT_PROMPT_MD)
+        cls.embedded = embedded_prompt(cls.html) or ""
+
+    def test_ingebouwde_prompt_is_gelijk_aan_support_bot_prompt_md(self):
+        self.assertTrue(self.embedded, "supportBotPrompt-blok ontbreekt in docs/index.html")
+        self.assertEqual(
+            " ".join(self.markdown.split()), " ".join(self.embedded.split()),
+            "docs/index.html bevat een verouderde kopie van SUPPORT_BOT_PROMPT.md")
+
+    def test_kerninstructies_zitten_in_beide_prompts(self):
+        for pattern in self.KERNPATRONEN:
+            self.assertIn(pattern, self.markdown, "ontbreekt in SUPPORT_BOT_PROMPT.md: %s" % pattern)
+            self.assertIn(pattern, self.embedded, "ontbreekt in docs/index.html: %s" % pattern)
+
+
+@unittest.skipUnless(shutil.which("node"), "node is niet beschikbaar")
+class WebappJavaScriptTests(unittest.TestCase):
+    """JS-syntax en gedrag van de client-side privacy-sanitizer."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.html = read_file(INDEX_HTML)
+
+    def test_inline_scriptblokken_zijn_geldige_javascript(self):
+        blocks = js_script_blocks(self.html)
+        self.assertGreaterEqual(len(blocks), 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            for index, block in enumerate(blocks):
+                path = os.path.join(tmp, "script_%d.js" % index)
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(block)
+                result = subprocess.run(
+                    ["node", "--check", path], capture_output=True, text=True, timeout=60)
+                self.assertEqual(
+                    result.returncode, 0,
+                    "node --check faalde voor scriptblok %d: %s" % (index, result.stderr))
+
+    def test_privacy_sanitizer_maskeert_en_behoudt(self):
+        cases = {
+            "email": "Mail naar jan.jansen@example.nl voor support.",
+            "api_token": "api_key: abcdef1234567890XYZ",
+            "jwt": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop",
+            "gps": "locatie: 51.9244, 4.4777",
+            "ip_10": "server op 10.0.0.5",
+            "ip_172": "gateway 172.16.3.4",
+            "ip_192": "HA draait op http://192.168.1.50:8123",
+            "ip_localhost": "http://127.0.0.1:8123",
+            "private_key": "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIabcdef\n-----END PRIVATE KEY-----",
+        }
+        for number in range(11):
+            for founder in ("FOUNDER-%04d" % number, "FOUNDER%04d" % number):
+                cases["founder_" + founder] = "Founder-ID: %s" % founder
+
+        function_source = extract_js_function(self.html, "sanitizeText", "fallbackCopy")
+        runner = function_source + "\n" + (
+            "const fs = require('fs');\n"
+            "const cases = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));\n"
+            "const out = {};\n"
+            "for (const key of Object.keys(cases)) out[key] = sanitizeText(cases[key]).text;\n"
+            "process.stdout.write(JSON.stringify(out));\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            runner_path = os.path.join(tmp, "sanitizer_runner.js")
+            cases_path = os.path.join(tmp, "cases.json")
+            with open(runner_path, "w", encoding="utf-8") as fh:
+                fh.write(runner)
+            with open(cases_path, "w", encoding="utf-8") as fh:
+                json.dump(cases, fh, ensure_ascii=False)
+            output = json.loads(run_node(runner_path, cases_path))
+
+        self.assertIn("[E-MAIL GEMASKEERD]", output["email"])
+        self.assertNotIn("jan.jansen@example.nl", output["email"])
+        self.assertIn("[GEMASKEERD]", output["api_token"])
+        self.assertNotIn("abcdef1234567890XYZ", output["api_token"])
+        self.assertIn("[JWT GEMASKEERD]", output["jwt"])
+        self.assertIn("[GPS GEMASKEERD]", output["gps"])
+        self.assertIn("[ED25519-SLEUTEL GEMASKEERD]", output["private_key"])
+        for key in ("ip_10", "ip_172", "ip_192", "ip_localhost"):
+            self.assertIn("[INTERN IP GEMASKEERD]", output[key], key)
+        for number in range(11):
+            for founder in ("FOUNDER-%04d" % number, "FOUNDER%04d" % number):
+                self.assertEqual(output["founder_" + founder], "Founder-ID: %s" % founder)
 
 
 if __name__ == "__main__":

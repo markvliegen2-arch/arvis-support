@@ -777,14 +777,16 @@ de werking.
         text: "Zelf-genezende PendelWacht greep veilig in na &gt;10 mode-wissels/uur (bijv. micro-pieken in zero_export) en zette de omvormer in standby." });
     }
     if (blocks.twin) {
-      badges.push({ level: blockLocked(blocks, "twin") ? "warn" : "info", label: "TWIN_WACHT",
+      badges.push({ level: blockLocked(blocks, "twin") ? "warn" : "info",
+        label: blockLocked(blocks, "twin") ? "TWIN_WACHT_VERGRENDELD" : "TWIN_WACHT",
         title: "Twin-wacht" + (blockLocked(blocks, "twin") ? " (vergrendeld)" : ""),
         text: "pct=" + escapeHtml(fmt(blocks.twin.pct)) + " · uren=" +
           escapeHtml(fmt(blocks.twin.uren)) + " · vergrendeld=" +
           escapeHtml(fmt(blocks.twin.vergrendeld)) + ". De twin bewaakt stilstand in de leervoortgang." });
     }
     if (blocks.eta) {
-      badges.push({ level: blockLocked(blocks, "eta") ? "warn" : "info", label: "ETA_WACHT",
+      badges.push({ level: blockLocked(blocks, "eta") ? "warn" : "info",
+        label: blockLocked(blocks, "eta") ? "ETA_WACHT_VERGRENDELD" : "ETA_WACHT",
         title: "Eta-wacht" + (blockLocked(blocks, "eta") ? " (vergrendeld)" : ""),
         text: "laatste_eta=" + escapeHtml(fmt(blocks.eta.laatste_eta)) + " · span_uren=" +
           escapeHtml(fmt(blocks.eta.span_uren)) + " · vergrendeld=" +
@@ -2341,6 +2343,7 @@ de werking.
     sub("GPS", /\b(-?\d{1,3}\.\d{4,})\s*[,;]\s*(-?\d{1,3}\.\d{4,})\b/g, "[GPS GEMASKEERD]");
     sub("GPS", /\b(lat(?:itude)?|lon(?:gitude)?|breedtegraad|lengtegraad)\b(\s*[:=]\s*["']?)-?\d{1,3}(?:\.\d+)?/gi, "$1$2[GEMASKEERD]");
     sub("GPS", /\b\d{1,3}\s*°\s*\d{1,2}\s*['′]\s*\d{1,2}(?:[.,]\d+)?\s*["″]?\s*[NSEW]\b/gi, "[GPS GEMASKEERD]");
+    sub("IP", /\b(?:(?:10|127)\.\d{1,3}\.\d{1,3}\.\d{1,3}|(?:169\.254|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3})\b/g, "[INTERN IP GEMASKEERD]");
     var total = 0;
     Object.keys(counts).forEach(function (k) { total += counts[k]; });
     return { text: text, counts: counts, total: total };
